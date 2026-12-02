@@ -157,7 +157,7 @@ export function mount(el, opts) {
   }
   const SST = { draft: ['', 'Profile not finished'], submitted: ['', 'Profile saved'], payment_pending: ['warn', 'Report requested · payment to arrange'], paid: ['ok', 'Paid · release the report'], released: ['ok', 'Report released'], closed: ['', 'Closed'] };
   const DK = { certificate: 'School-leaving certificate', transcript: 'Transcript', national_exam: 'National exam results', degree: 'University degree', degree_transcript: 'University transcript', language_certificate: 'Language certificate', cv: 'CV', passport: 'Passport', other: 'Other' };
-  async function students() {
+  async function students(openId) {
     $('atView').innerHTML = `<p class="muted">Students who created a Study in Austria profile in their Client Dashboard. When someone requests the €100 report, arrange the payment with them, then <strong>Mark as paid</strong> and <strong>Release report</strong>.</p>
       <div class="at-bar"><select id="sSt"><option value="">All statuses</option>${Object.entries(SST).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select><input id="sQ" type="search" placeholder="Search name, email, reference"></div><div id="sList"></div><div id="sDetail"></div>`;
     const { data, error } = await db().from('bov_at_students').select('*').order('updated_at', { ascending: false }).limit(1000);
@@ -171,6 +171,7 @@ export function mount(el, opts) {
       el.querySelectorAll('tr[data-sid]').forEach(tr => tr.onclick = () => student(all.find(x => x.id === tr.dataset.sid)));
     };
     $('sSt').onchange = list; $('sQ').oninput = list; list();
+    if (openId) { const o = all.find(x => x.id === openId); if (o) student(o); }
   }
   async function student(x) {
     const box = $('sDetail'); box.innerHTML = '<p class="muted">Loading…</p>';
@@ -184,6 +185,10 @@ export function mount(el, opts) {
     box.innerHTML = `<div class="at-card"><h3 style="margin:0">${esc(x.full_name || x.email)} <span class="tag ${SST[x.status][0]}">${esc(SST[x.status][1])}</span></h3>
       <p class="muted" style="margin:4px 0">${esc(x.reference)} · ${esc(x.email || '')} · ${esc(x.phone || '')} · language ${esc(x.language)}${x.requested_at ? ' · requested ' + esc(day(x.requested_at)) : ''}${x.paid_at ? ' · paid ' + esc(day(x.paid_at)) : ''}${x.released_at ? ' · released ' + esc(day(x.released_at)) : ''}</p>
       <div class="at-bar">${x.status !== 'paid' && x.status !== 'released' ? '<button type="button" id="sPaid">Mark as paid</button>' : ''}<button type="button" id="sRelease" class="btn ${x.status === 'paid' ? '' : 'alt'}">${x.status === 'released' ? 'Release again (update report)' : 'Release report'}</button></div>
+      <h4 style="margin:14px 0 4px">Matching programmes (${matches.length}) — untick any you don't want in the report. "Not possible" ones are never included.</h4>
+      ${me ? `<p class="muted">${esc(me.message)}</p>` : ''}
+      <div style="overflow:auto;max-height:480px"><table class="at-t"><tr><th></th><th>Programme</th><th>Institution</th><th>Language</th><th>Result</th><th>Notes</th></tr>
+      ${matches.map(p => `<tr><td><input type="checkbox" class="sInc" value="${p.programme_id}" checked></td><td>${esc(p.title)}${p.student_info_url ? `<br><a href="${esc(p.student_info_url)}" target="_blank" rel="noopener"><small>admission ↗</small></a>` : ''}</td><td>${esc(p.institution)}<br><small>${esc(p.location || '')}</small></td><td>${esc((p.languages || []).join(', '))}</td><td><span class="tag ${TIER[p.tier][0]}">${TIER[p.tier][1]}</span></td><td><small>${(p.notes || []).map(esc).join('<br>')}</small></td></tr>`).join('')}</table></div>
       <dl>${f('Nationality', x.nationality)}${f('Date of birth', x.date_of_birth)}${f('Certificate', [x.certificate_country, x.certificate_type, x.school_years ? x.school_years + ' years' : '', x.certificate_year].filter(Boolean).join(' · '))}${f('Average grade', x.grade_average)}${f('National exam', x.national_exam)}${f('Grades (scale ' + (x.grade_scale || 5) + ')', Object.entries(x.grades || {}).map(([k, v]) => k.replace('_', ' ') + ' ' + v).join(' · '))}
         ${f('University study', Number(x.uni_years) ? x.uni_years + ' year(s) · ' + (x.uni_field || '') : 'None')}${f('Degree', x.degree_level !== 'none' ? x.degree_level + ' · ' + (x.degree_field || '') : '')}${f('German / English', (x.german_level || 'none') + ' / ' + (x.english_level || 'none'))}${f('Language certificates', x.language_certificates)}
         ${f('Preparation programme OK', x.prep_ok ? 'Yes' : 'No')}${f('Wants', [x.target_level, (x.target_fields || []).join(', ')].filter(Boolean).join(' · '))}${f('Cities', (x.preferred_cities || []).join(', '))}${f('Start', x.start_semester)}${f('Interests', x.interests)}${f('Notes', x.notes)}</dl>
@@ -191,14 +196,11 @@ export function mount(el, opts) {
       <label style="display:grid;gap:6px;margin-top:12px">Note to the student (shown at the top of the report)<textarea id="sNote" rows="2">${esc(x.report?.note || '')}</textarea></label>
       <label style="display:grid;gap:6px;margin-top:10px">Private staff notes (payment, contacts…)<textarea id="sStaff" rows="2">${esc(note?.staff_notes || '')}</textarea></label>
       <div class="at-bar"><button type="button" id="sSaveNote" class="btn alt">Save staff notes</button></div>
-      <h4 style="margin:14px 0 4px">Matching programmes (${matches.length}) — untick any you don't want in the report. "Not possible" ones are never included.</h4>
-      ${me ? `<p class="muted">${esc(me.message)}</p>` : ''}
-      <div style="overflow:auto;max-height:480px"><table class="at-t"><tr><th></th><th>Programme</th><th>Institution</th><th>Language</th><th>Result</th><th>Notes</th></tr>
-      ${matches.map(p => `<tr><td><input type="checkbox" class="sInc" value="${p.programme_id}" checked></td><td>${esc(p.title)}${p.student_info_url ? `<br><a href="${esc(p.student_info_url)}" target="_blank" rel="noopener"><small>admission ↗</small></a>` : ''}</td><td>${esc(p.institution)}<br><small>${esc(p.location || '')}</small></td><td>${esc((p.languages || []).join(', '))}</td><td><span class="tag ${TIER[p.tier][0]}">${TIER[p.tier][1]}</span></td><td><small>${(p.notes || []).map(esc).join('<br>')}</small></td></tr>`).join('')}</table></div></div>`;
+</div>`;
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     box.querySelectorAll('[data-doc]').forEach(a => a.onclick = async e => { e.preventDefault(); const { data, error } = await db().storage.from('study-austria').createSignedUrl(a.dataset.doc, 600); if (error) return alert(error.message); window.open(data.signedUrl, '_blank', 'noopener'); });
     $('sSaveNote').onclick = async () => { const { error } = await db().from('bov_at_student_staff').upsert({ student_id: x.id, staff_notes: $('sStaff').value.trim() || null, updated_at: new Date().toISOString() }); if (error) return alert(error.message); $('sSaveNote').textContent = 'Saved ✓'; };
-    if ($('sPaid')) $('sPaid').onclick = async () => { if (!confirm('Mark this report as paid?')) return; const { error } = await db().from('bov_at_students').update({ status: 'paid', paid_at: new Date().toISOString() }).eq('id', x.id); if (error) return alert(error.message); students(); };
+    if ($('sPaid')) $('sPaid').onclick = async () => { if (!confirm('Mark this report as paid?')) return; const { error } = await db().from('bov_at_students').update({ status: 'paid', paid_at: new Date().toISOString() }).eq('id', x.id); if (error) return alert(error.message); students(x.id); };
     $('sRelease').onclick = async () => {
       const excl = [...box.querySelectorAll('.sInc')].filter(c => !c.checked).map(c => c.value);
       const n = matches.length - excl.length;
@@ -206,7 +208,7 @@ export function mount(el, opts) {
       const { error } = await db().rpc('bov_at_release_report', { p_student: x.id, p_note: $('sNote').value.trim() || null, p_exclude: excl });
       if (error) return alert('Not released: ' + error.message);
       try { await fn({ mode: 'notify_release', student_id: x.id }); } catch (e) { alert('Report released, but the email could not be sent: ' + e.message); }
-      students();
+      students(x.id);
     };
   }
   function rulesView() {
