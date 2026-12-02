@@ -73,7 +73,7 @@ footer{background:var(--navy);color:#c7d3e3;padding:36px 0;font-size:14px}footer
  <div style="display:grid;gap:18px"><div class="card info"><h3 data-i="d_h"></h3><ul id="docs"></ul></div><div class="card info price"><h3 data-i="p_h"></h3><p data-i="p_p"></p></div></div>
 </div></section>
 <section class="soft" id="apply"><div class="wrap">
- <h2 data-i="f_h"></h2><p data-i="f_p" style="color:var(--muted);max-width:760px"></p>
+ <div id="applyIntro"><h2 data-i="f_h"></h2><p data-i="f_p" style="color:var(--muted);max-width:760px"></p></div>
  <form id="gv" novalidate>
   <p class="hp"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></p>
   <input type="hidden" name="language" id="f-lang" value="en">
@@ -130,7 +130,7 @@ $('#gv').addEventListener('submit',async e=>{e.preventDefault();const f=e.target
  try{const h={};const tok=staffToken();if(tok)h.Authorization='Bearer '+tok;
   const r=await fetch(FN,{method:'POST',headers:h,body:new FormData(f)});const j=await r.json().catch(()=>({}));
   if(!r.ok||!j.success)throw new Error(j.error||t.err);
-  f.hidden=true;$('#ref').textContent=j.reference;$('#res').textContent=t.res[j.result]||'';const ok=$('#ok');ok.hidden=false;ok.focus();ok.scrollIntoView({behavior:'smooth',block:'center'})}
+  f.hidden=true;$('#applyIntro').hidden=true;$('#ref').textContent=j.reference;$('#res').textContent=t.res[j.result]||'';const ok=$('#ok');ok.hidden=false;ok.focus();ok.scrollIntoView({behavior:'smooth',block:'center'})}
  catch(err){st.textContent=err.message||t.err}finally{b.disabled=false;b.textContent=t.submit}});
 </script>
 </body>
