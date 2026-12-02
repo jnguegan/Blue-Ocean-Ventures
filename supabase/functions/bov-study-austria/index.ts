@@ -2,6 +2,7 @@
 // Collects every Austrian degree programme from the ministry database studienwahl.at (BMFWF) into
 // bov_at_programmes, crawling category pages and programme pages in small polite batches.
 // Auth: signed-in Knowledge Hub staff (JWT checked in-function + bov_hub_access()). Deploy with Verify JWT OFF.
+// Reads the German results pages (studien/?page=N) and programme pages; stores English labels.
 // Body: { mode: "status" }                      -> programme and queue counts
 //       { mode: "seed" }                        -> (re)start the crawl from the start pages
 //       { mode: "batch", limit?: number }       -> process the next pages of the queue
@@ -11,8 +12,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const HOST = "www.studienwahl.at";
-const START = ["https://www.studienwahl.at/en", "https://www.studienwahl.at/programmes-in-english"];
-const UA = { "User-Agent": "Mozilla/5.0 (compatible; BlueOceanVenturesStudyAustria/1.0; +https://blueoceanventures.co)", "Accept": "text/html", "Accept-Language": "en" };
+const LIST = "https://www.studienwahl.at/studien/";
+const PER_PAGE = 10;
+const listPage = (n: number) => `${LIST}?page=${n}&per-page=${PER_PAGE}`;
+const UA = { "User-Agent": "Mozilla/5.0 (compatible; BlueOceanVenturesStudyAustria/1.0; +https://blueoceanventures.co)", "Accept": "text/html", "Accept-Language": "de,en" };
 const TIME_BUDGET_MS = 95000;
 const PARALLEL = 4;
 const MAX_QUEUE = 25000;
@@ -37,24 +40,41 @@ function toLines(html: string): string[] {
   const text = body.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|dt|dd|tr|td|th|section|article|span|strong|b|label)>/gi, "\n").replace(/<[^>]+>/g, " ");
   return decode(text).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
-const LABELS = ["Higher education institution", "Group of fields of study", "Degree programme", "Type", "Academic degree", "Duration", "Languages of instruction",
-  "Costs", "Type of higher education institution", "Location", "Entrance examinations", "Supplementary examinations", "Verbund", "URL student information", "Download curriculum", "Curriculum"];
+// English and German labels of studienwahl.at programme pages → our keys
+const LABEL_MAP: Record<string, string> = {
+  "higher education institution": "institution", "hochschule": "institution", "bildungseinrichtung": "institution",
+  "group of fields of study": "field", "studienrichtungsgruppe": "field",
+  "degree programme": "programme", "studium": "programme",
+  "type": "type", "typ": "type",
+  "academic degree": "degree", "akad. grad": "degree", "akademischer grad": "degree",
+  "duration": "duration", "studiendauer": "duration", "dauer": "duration",
+  "languages of instruction": "languages", "unterrichtssprachen": "languages", "unterrichtssprache": "languages",
+  "costs": "costs", "kosten": "costs",
+  "type of higher education institution": "inst_type", "typ der hochschule": "inst_type",
+  "location": "location", "ort": "location",
+  "entrance examinations": "entrance", "eignungsprüfungen": "entrance", "aufnahmeverfahren": "entrance", "aufnahmeprüfungen": "entrance",
+  "supplementary examinations": "supplementary", "zusatzprüfungen": "supplementary", "ergänzungsprüfungen": "supplementary",
+  "url student information": "info_url", "url studierendeninfo": "info_url",
+  "download curriculum": "curriculum_url", "download studienplan": "curriculum_url",
+};
+const LABELS = Object.keys(LABEL_MAP).sort((a, b) => b.length - a.length);
 const LABEL_RE = new RegExp("^(" + LABELS.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\s*:+\\s*(.*)$", "i");
 function fields(lines: string[]) {
   const out: Record<string, string> = {};
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(LABEL_RE);
     if (!m) continue;
-    const key = LABELS.find((l) => l.toLowerCase() === m[1].toLowerCase())!;
+    const key = LABEL_MAP[m[1].toLowerCase()];
     if (out[key]) continue;
     let v = m[2].replace(/^:+\s*/, "").trim();
-    if (!v && i + 1 < lines.length && !LABEL_RE.test(lines[i + 1]) && !/:\s*$/.test(lines[i + 1])) v = lines[i + 1].replace(/^:+\s*/, "").trim();
+    if (!v && i + 1 < lines.length && !LABEL_RE.test(lines[i + 1]) && !/:\s*$/.test(lines[i + 1]) && lines[i + 1].length < 160 && !/Treffer|\bhits\b|Filter|Suche|Search|Kontakt|Contact|Impressum|Imprint/i.test(lines[i + 1])) v = lines[i + 1].replace(/^:+\s*/, "").trim();
     if (v) out[key] = v.slice(0, 500);
   }
   return out;
 }
-function linkAfter(html: string, label: string): string | null {
-  const i = html.search(new RegExp(label.replace(/\s+/g, "\\s*(?:<[^>]+>\\s*)*"), "i"));
+function linkAfter(html: string, labels: string[]): string | null {
+  let i = -1;
+  for (const label of labels) { i = html.search(new RegExp(label.replace(/[.]/g, "\\.").replace(/\s+/g, "\\s*(?:<[^>]+>\\s*)*"), "i")); if (i >= 0) break; }
   if (i < 0) return null;
   const m = html.slice(i, i + 2500).match(/href\s*=\s*["']([^"']+)["']/i);
   return m ? decode(m[1]).trim() : null;
@@ -62,69 +82,83 @@ function linkAfter(html: string, label: string): string | null {
 const h1 = (html: string) => { const m = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i); return m ? decode(m[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : null; };
 const prettySlug = (s: string) => s.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
+const FIELD_EN: Record<string, string> = {
+  "künstlerische studien": "Art Studies", "ingenieurwissenschaften": "Engineering Sciences", "geisteswissenschaften": "Humanities",
+  "rechtswissenschaften": "Law", "medizin/gesundheit": "Medicine/Healthcare", "naturwissenschaften": "Natural Sciences",
+  "sozial- und wirtschaftswissenschaften": "Social and Economic Sciences", "lehramtsstudien": "Teacher Training Programmes", "theologische studien": "Theological Studies",
+};
 export function levelOf(type: string): string {
   const t = (type || "").toLowerCase();
-  if (/continuing|university course|master.?s course|master professional|bachelor professional|university college course|extended programme/.test(t)) return "continuing";
-  if (/teacher training.*bachelor/.test(t)) return "teacher_bachelor";
-  if (/teacher training.*master|master.*teacher training/.test(t)) return "teacher_master";
-  if (/phd|doctor/.test(t)) return "phd";
+  if (/continuing|university course|course|professional|extended programme|lehrgang|weiterbildung|erweiterungs|hochschullehrgang/.test(t)) return "continuing";
+  if (/(teacher training|lehramt).*bachelor|bachelor.*lehramt/.test(t)) return "teacher_bachelor";
+  if (/(teacher training|lehramt).*master|master.*(teacher training|lehramt)/.test(t)) return "teacher_master";
+  if (/phd|doctor|doktorat/.test(t)) return "phd";
   if (/master/.test(t)) return "master";
   if (/bachelor/.test(t)) return "bachelor";
-  if (/diploma/.test(t)) return "diploma";
+  if (/diploma|diplom/.test(t)) return "diploma";
   return "other";
 }
+export function languagesOf(v: string): string[] {
+  const out = new Set<string>();
+  for (const part of (v || "").split(/,|;|\/| and | und /).map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+    if (/^(german|deutsch)/.test(part)) out.add("German");
+    else if (/teilweise englisch|partly english/.test(part)) { out.add("English (partly)"); }
+    else if (/^(english|englisch)/.test(part)) out.add("English");
+    else out.add(part.replace(/\b\w/g, (c) => c.toUpperCase()));
+  }
+  return [...out];
+}
 export function languageGroup(langs: string[]): string {
-  const l = langs.map((x) => x.toLowerCase());
-  const de = l.some((x) => x.startsWith("german") || x.startsWith("deutsch")), en = l.some((x) => x.startsWith("english") || x.startsWith("englisch"));
+  const de = langs.includes("German"), en = langs.some((x) => x.startsWith("English"));
   if (en && de) return "mixed";
+  if (langs.includes("English (partly)")) return "mixed";
   if (en) return "english";
   if (de) return "german";
-  return l.length ? "other" : "german";
+  return langs.length ? "other" : "german";
 }
+const none = (v?: string) => !v || /^(none|no|nein|keine?|-|–|veröffentlicht im:?)$/i.test(v.trim()) ? null : v.trim();
 
 export function parseProgramme(url: string, html: string) {
   const lines = toLines(html);
   const f = fields(lines);
-  if (!f["Higher education institution"] || !f["Type"]) return null;
+  if (!f.institution || !f.type) return null;
   const path = new URL(url).pathname.split("/").filter(Boolean);
   const last = path[path.length - 1] || "";
-  const sourceId = last.replace(/\.en\.html$|\.html$/, "");
-  const dur = (f["Duration"] || "").match(/(\d+)\s*Semester/i), ects = (f["Duration"] || "").match(/(\d+)\s*ECTS/i);
-  const langs = (f["Languages of instruction"] || "").split(/,|;|\/| and /).map((s) => s.trim()).filter(Boolean);
-  const none = (v?: string) => !v || /^(none|no|keine?|-|–)$/i.test(v.trim()) ? null : v.trim();
-  const title = h1(html) || [f["Type"], f["Degree programme"]].filter(Boolean).join(" ");
-  const sIdx = lines.findIndex((l) => /^Content and focus of the degree programme/i.test(l));
+  const sourceId = last.replace(/\.(de|en)\.html$|\.html$/, "");
+  const dur = (f.duration || "").match(/(\d+)\s*Semester/i), ects = (f.duration || "").match(/(\d+)\s*ECTS/i);
+  const langs = languagesOf(f.languages || "");
+  const title = h1(html) || [f.type, f.programme].filter(Boolean).join(" ");
+  const sIdx = lines.findIndex((l) => /^(Content and focus of the degree programme|Inhalt und Schwerpunkt|Inhalte? und Schwerpunkte?)/i.test(l));
   const sum: string[] = [];
   for (let i = sIdx + 1; sIdx >= 0 && i < lines.length && sum.length < 4; i++) { if (LABEL_RE.test(lines[i]) || /:\s*$/.test(lines[i])) break; sum.push(lines[i]); }
-  const summary = sum.length ? sum.join(" ").slice(0, 700) : null;
+  const field = f.field ? (FIELD_EN[f.field.toLowerCase()] || f.field) : (path[1] ? prettySlug(path[1]) : null);
+  const institution = f.institution.replace(/\s*\(https?:[^)]*\)\s*$/, "").trim();
   return {
-    source_url: url.split("#")[0], source_id: sourceId, title: title.slice(0, 300), programme: f["Degree programme"] || null,
-    level: levelOf(f["Type"]), level_label: f["Type"], degree: f["Academic degree"] || null,
-    field_group: f["Group of fields of study"] || (path[1] ? prettySlug(path[1]) : null), field_sub: path[2] ? prettySlug(path[2]) : null,
-    institution: f["Higher education institution"], institution_type: f["Type of higher education institution"] || null, location: f["Location"] || null,
+    source_url: url.split("#")[0], source_id: sourceId, title: title.slice(0, 300), programme: f.programme || null,
+    level: levelOf(f.type), level_label: f.type, degree: f.degree || null,
+    field_group: field, field_sub: path[2] && !/^\d+-/.test(path[2]) ? prettySlug(path[2]) : null,
+    institution, institution_type: f.inst_type || null, location: f.location || null,
     duration_semesters: dur ? parseInt(dur[1], 10) : null, ects: ects ? parseInt(ects[1], 10) : null,
     languages: langs, language_group: languageGroup(langs),
-    entrance_exam: none(f["Entrance examinations"]), supplementary_exams: none(f["Supplementary examinations"]), costs: f["Costs"] || null,
-    student_info_url: linkAfter(html, "URL student information"), curriculum_url: linkAfter(html, "Download curriculum"),
-    summary, raw: f, last_seen: new Date().toISOString(), active: true,
+    entrance_exam: none(f.entrance), supplementary_exams: none(f.supplementary), costs: f.costs || null,
+    student_info_url: linkAfter(html, ["URL Studierendeninfo", "URL student information"]), curriculum_url: linkAfter(html, ["Download Studienplan", "Download curriculum"]),
+    summary: sum.length ? sum.join(" ").slice(0, 700) : null, raw: f, last_seen: new Date().toISOString(), active: true,
   };
 }
 
+// Detail pages linked from a results page (German pages: /studien/…/123-name-x-y-town.de.html)
 export function linksOf(base: string, html: string): { url: string; kind: "list" | "detail" }[] {
   const out = new Map<string, "list" | "detail">();
   for (const m of html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)) {
     let u: URL;
     try { u = new URL(decode(m[1]), base); } catch { continue; }
-    if (u.host !== HOST || !u.pathname.startsWith("/studies/")) continue;
-    if (u.search && !/page|offset|start/i.test(u.search)) continue;
+    if (u.host !== HOST || !(u.pathname.startsWith("/studien/") || u.pathname.startsWith("/studies/"))) continue;
     const last = u.pathname.split("/").filter(Boolean).pop() || "";
-    const isDetail = /^\d+-.+\.html$/.test(last);
-    if (isDetail && !last.endsWith(".en.html")) continue;           // English pages only
-    if (!isDetail && !u.pathname.endsWith("/")) continue;           // category pages end with a slash
-    out.set(u.origin + u.pathname + u.search, isDetail ? "detail" : "list");
+    if (/^\d+-.+\.(de|en)\.html$/.test(last)) out.set(u.origin + u.pathname, "detail");
   }
   return [...out].map(([url, kind]) => ({ url, kind }));
 }
+export const totalHits = (html: string) => { const m = toLines(html).join(" ").match(/ergab\s+([\d.]+)\s+Treffer|returned\s+([\d,]+)\s+hits|([\d.,]+)\s+(Treffer|hits)/i); return m ? parseInt((m[1] || m[2] || m[3]).replace(/[.,]/g, ""), 10) : 0; };
 
 async function getPage(url: string): Promise<string> {
   const r = await fetch(url, { headers: UA, redirect: "follow", signal: AbortSignal.timeout(20000) });
@@ -175,20 +209,23 @@ Deno.serve(async (req: Request) => {
     if (b.mode === "status") return respond({ ok: true, ...(await status()) });
 
     if (b.mode === "probe") {
-      const u = String(b.url || START[0]);
+      const u = String(b.url || listPage(1));
       if (new URL(u).host !== HOST) return respond({ error: "Only studienwahl.at pages" }, 400);
       const html = await getPage(u);
       const links = linksOf(u, html);
-      return respond({ ok: true, bytes: html.length, programme: parseProgramme(u, html), fields: fields(toLines(html)),
+      return respond({ ok: true, bytes: html.length, hits: totalHits(html), programme: parseProgramme(u, html), fields: fields(toLines(html)),
         links: { detail: links.filter((l) => l.kind === "detail").length, list: links.filter((l) => l.kind === "list").length, sample: links.slice(0, 25) } });
     }
 
     if (b.mode === "seed" || b.mode === "refresh") {
       if (b.mode === "refresh") await db.from("bov_at_crawl").update({ status: "todo", tries: 0, last_error: null }).neq("status", "skipped");
-      const found: { url: string; kind: string }[] = [];
-      for (const s of START) { try { found.push(...linksOf(s, await getPage(s))); } catch (e) { console.error("start", s, e); } }
+      const first = await getPage(listPage(1));
+      const total = totalHits(first);
+      if (!total) return respond({ ok: false, error: "Could not read the number of programmes on studienwahl.at" }, 502);
+      const pages = Math.ceil(total / PER_PAGE);
+      const found = Array.from({ length: pages }, (_, k) => ({ url: listPage(k + 1), kind: "list" }));
       await enqueue(found);
-      return respond({ ok: true, seeded: found.length, ...(await status()) });
+      return respond({ ok: true, seeded: found.length, total, ...(await status()) });
     }
 
     if (b.mode === "batch") {
