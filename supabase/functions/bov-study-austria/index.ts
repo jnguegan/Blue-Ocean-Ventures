@@ -192,11 +192,11 @@ async function sendEmail(to: string, subject: string, html: string, replyTo?: st
   return r.ok ? { ok: true } : { ok: false, error: "Resend " + r.status };
 }
 const MAIL: Record<string, Record<string, string>> = {
-  en: { req_s: "Your Study in Austria report request", req_1: "Thank you. We have received your request for your personal admission report (€100).", req_2: "We will contact you shortly by email with the payment details. As soon as the payment is received, your report will be prepared and released in your Client Dashboard.",
+  en: { req_s: "Your Study in Austria report request", req_1: "Thank you. We have received your request for your personal admission report.", req_2: "We will contact you shortly by email with the payment details. As soon as the payment is received, your report will be prepared and released in your Client Dashboard.",
         rel_s: "Your Study in Austria report is ready", rel_1: "Your personal admission report is ready.", rel_2: "Open it in your Client Dashboard:", btn: "Open my report", regards: "Kind regards" },
-  ru: { req_s: "Ваш запрос отчёта «Учёба в Австрии»", req_1: "Спасибо. Мы получили ваш запрос персонального отчёта о поступлении (100 €).", req_2: "В ближайшее время мы свяжемся с вами по электронной почте и сообщим реквизиты для оплаты. Как только оплата поступит, ваш отчёт будет подготовлен и появится в вашем личном кабинете.",
+  ru: { req_s: "Ваш запрос отчёта «Учёба в Австрии»", req_1: "Спасибо. Мы получили ваш запрос персонального отчёта о поступлении.", req_2: "В ближайшее время мы свяжемся с вами по электронной почте и сообщим реквизиты для оплаты. Как только оплата поступит, ваш отчёт будет подготовлен и появится в вашем личном кабинете.",
         rel_s: "Ваш отчёт «Учёба в Австрии» готов", rel_1: "Ваш персональный отчёт о поступлении готов.", rel_2: "Откройте его в личном кабинете:", btn: "Открыть отчёт", regards: "С уважением" },
-  de: { req_s: "Ihre Anfrage: Bericht „Studieren in Österreich“", req_1: "Vielen Dank. Wir haben Ihre Anfrage für Ihren persönlichen Zulassungsbericht (100 €) erhalten.", req_2: "Wir melden uns in Kürze per E-Mail mit den Zahlungsdetails. Sobald die Zahlung eingegangen ist, wird Ihr Bericht erstellt und in Ihrem Kundenbereich freigegeben.",
+  de: { req_s: "Ihre Anfrage: Bericht „Studieren in Österreich“", req_1: "Vielen Dank. Wir haben Ihre Anfrage für Ihren persönlichen Zulassungsbericht erhalten.", req_2: "Wir melden uns in Kürze per E-Mail mit den Zahlungsdetails. Sobald die Zahlung eingegangen ist, wird Ihr Bericht erstellt und in Ihrem Kundenbereich freigegeben.",
         rel_s: "Ihr Bericht „Studieren in Österreich“ ist fertig", rel_1: "Ihr persönlicher Zulassungsbericht ist fertig.", rel_2: "Öffnen Sie ihn in Ihrem Kundenbereich:", btn: "Bericht öffnen", regards: "Mit freundlichen Grüßen" },
 };
 const wrap = (b: string) => `<div style="font:15px Arial,sans-serif;color:#26364a">${b}</div>`;
@@ -213,7 +213,7 @@ async function requestReport(db: any, req: Request, anon: string, respond: (d: u
   const notify = Deno.env.get("GV_NOTIFY_TO") || "info@blueoceanventures.co";
   const { count } = await db.from("bov_at_student_docs").select("id", { count: "exact", head: true }).eq("student_id", s.id);
   await sendEmail(notify, `Study in Austria report requested — ${s.reference} — ${s.full_name || u.user.email}`,
-    wrap(`<p><strong>${escH(s.full_name || "")}</strong> (${escH(u.user.email)}) requested the €100 admission report.</p>
+    wrap(`<p><strong>${escH(s.full_name || "")}</strong> (${escH(u.user.email)}) requested the admission report.</p>
       <p>Certificate country: ${escH(s.certificate_country || "—")} · Target: ${escH(s.target_level || "—")} · Documents uploaded: ${count || 0}</p>
       <p>Payment to be arranged with the student. Then in the Knowledge Hub › Study in Austria › Students: Mark as paid → Release report.<br>${SITE}/knowledge-hub.html#hub-austria</p>`), u.user.email).catch(() => {});
   const t = MAIL[s.language] || MAIL.en;
