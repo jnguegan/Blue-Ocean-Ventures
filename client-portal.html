@@ -131,16 +131,46 @@ async function start(){
  $('signout').onclick=async e=>{e.preventDefault();await db.auth.signOut();location.href='/'};
  try{const {data}=await db.from('bov_account_profiles').select('full_name,organisation').eq('user_id',user.id).maybeSingle();profile=data||null}catch(e){}
  $('app').innerHTML=`<h1>Client Dashboard</h1><p class="lead">Submit your project, upload your documents and follow its progress. Our team replies to your messages here.</p>
- <div class="tabs" role="tablist"><button role="tab" id="tabProjects" type="button">My projects</button><button role="tab" id="tabMessages" type="button">Messages<span id="unreadBadge"></span></button></div>
+ <div class="tabs" role="tablist"><button role="tab" id="tabProjects" type="button">My projects</button><button role="tab" id="tabMessages" type="button">Messages<span id="unreadBadge"></span></button><button role="tab" id="tabUae" type="button">UAE services<span id="uaeBadge"></span></button></div>
  <div id="view"></div>`;
- $('tabProjects').onclick=()=>show('projects');$('tabMessages').onclick=()=>show('messages');
- await Promise.all([loadSubs(),loadProjects(),loadConvs(true)]);
- if(location.hash==='#new')newProject();else show(location.hash==='#messages'?'messages':'projects');
+ $('tabProjects').onclick=()=>show('projects');$('tabMessages').onclick=()=>show('messages');$('tabUae').onclick=()=>show('uae');
+ await Promise.all([loadSubs(),loadProjects(),loadConvs(true),loadUae()]);
+ if(location.hash==='#new')newProject();else show(location.hash==='#messages'?'messages':location.hash==='#uae'||(!subs.length&&!projects.length&&uae.length)?'uae':'projects');
  listen();
  setInterval(()=>{loadConvs(true);if(tab==='messages'&&current)loadMessages(true)},30000);
 }
-function show(t){tab=t;$('tabProjects').setAttribute('aria-selected',String(t==='projects'));$('tabMessages').setAttribute('aria-selected',String(t==='messages'));
- if(t==='projects')renderProjects();else renderMessages()}
+function show(t){tab=t;$('tabProjects').setAttribute('aria-selected',String(t==='projects'));$('tabMessages').setAttribute('aria-selected',String(t==='messages'));$('tabUae').setAttribute('aria-selected',String(t==='uae'));
+ if(t==='projects')renderProjects();else if(t==='uae')renderUae();else renderMessages()}
+
+// ---------------- UAE services ----------------
+const UAE_FN='https://tzpbdfbedwmawmpygwpx.supabase.co/functions/v1/bov-uae-services';
+const UAE_SVC={company_setup:'Company formation',foundation:'Foundation',bank_account:'Bank account',real_estate:'Real estate'};
+const UAE_TRACK=[['received','Received'],['under_review','Under review'],['documents_requested','Documents'],['sent_to_partner','In process'],['completed','Completed']];
+const UAE_STATUS={received:'Received',under_review:'Under review',documents_requested:'Documents needed',documents_received:'Documents received',sent_to_partner:'In process with our UAE partner',in_progress:'In progress',completed:'Completed',on_hold:'On hold',declined:'Closed',withdrawn:'Withdrawn'};
+const UAE_DOC={requested:['Needed',''],uploaded:['Uploaded · being checked',''],accepted:['Accepted ✓','ok'],rejected:['Please upload again','bad']};
+let uae=[],uaeError='';
+async function loadUae(){const {data,error}=await db.rpc('bov_my_uae_requests');uaeError=error?error.message:'';uae=Array.isArray(data)?data:[];
+ const n=uae.reduce((a,r)=>a+(r.documents||[]).filter(d=>d.status==='requested'||d.status==='rejected').length,0);const b=$('uaeBadge');if(b)b.innerHTML=n?`<span class="badge">${n}</span>`:''}
+function uaeTrack(st){const map={documents_received:'documents_requested',in_progress:'sent_to_partner'};const s=map[st]||st;const idx=UAE_TRACK.findIndex(t=>t[0]===s);
+ return idx<0?'':`<div class="track">${UAE_TRACK.map(([k,l],i)=>`<div class="${i<=idx?'done':''}${i===idx?' now':''}">${esc(l)}</div>`).join('')}</div>`}
+function renderUae(){const v=$('view');
+ if(uaeError){v.innerHTML=`<div class="card"><p>UAE requests are being set up. Please try again shortly.</p><p class="status">${esc(uaeError)}</p></div>`;return}
+ if(!uae.length){v.innerHTML=`<div class="hero"><div><h2>Invest &amp; Set Up in the UAE</h2><p>Company formation, foundations, bank accounts and real estate in the United Arab Emirates. Requests you send with <b>${esc(user.email)}</b> appear here, and this is where you upload documents when we ask for them.</p><a class="btn" href="/uae-services.html">Make a request</a></div><ol><li><b>1 · Tell us what you need</b>A short form, no documents needed yet.</li><li><b>2 · Upload documents here</b>Only the ones we ask for.</li><li><b>3 · Follow your request</b>See the status at every step.</li></ol></div>`;return}
+ v.innerHTML=`<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px"><span><strong style="color:var(--navy)">Invest &amp; Set Up in the UAE</strong> <span class="status">Your requests and the documents we need from you.</span></span><a class="btn alt" href="/uae-services.html">+ New request</a></div>
+ <div class="plist">${uae.map(r=>{const docs=r.documents||[];return `<div class="pcard"><div class="pcard-head"><div><h3>${esc((r.services||[]).map(k=>UAE_SVC[k]||k).join(' · '))}</h3><div class="sub">${esc(r.reference)} · sent ${esc(day(r.created_at))}</div></div><span class="tag${['declined','withdrawn'].includes(r.status)?' closed':''}">${esc(UAE_STATUS[r.status]||r.status)}</span></div>
+  ${uaeTrack(r.status)}${r.summary?`<p class="status">${esc(r.summary)}</p>`:''}
+  ${docs.length?`<h4 style="margin:14px 0 6px;color:var(--navy)">Documents</h4><div class="files">${docs.map(d=>{const [lbl,cls]=UAE_DOC[d.status]||[d.status,''];const can=d.status!=='accepted';const need=d.status==='requested'||d.status==='rejected';return `<div class="file" style="flex-wrap:wrap"><div><b>${esc(d.label)}</b>${d.note?`<br><small>${esc(d.note)}</small>`:''}${d.review_note&&d.status==='rejected'?`<br><small style="color:#8a1f1f">${esc(d.review_note)}</small>`:''}${d.file_name?`<br><small>${esc(d.file_name)} · ${esc(day(d.uploaded_at))}</small>`:''}</div>
+   <div style="display:flex;gap:8px;align-items:center"><span class="tag" style="${cls==='ok'?'background:#e3f4ea;color:#155c32':cls==='bad'?'background:#fde8e8;color:#8a1c1c':''}">${esc(lbl)}</span>${can?`<label class="btn${need?'':' alt'}" style="margin:0;cursor:pointer;color:${need?'#fff':'var(--navy)'}"><span>${d.file_name?'Replace':'Upload'}</span><input type="file" data-uaedoc="${d.id}" accept="application/pdf,image/*,.doc,.docx" hidden></label>`:''}</div></div>`}).join('')}</div><p class="status">PDF, Word or photos, up to 10 MB each. Files are stored privately.</p>`:'<p class="status">We will ask for documents here when we need them. You will also get an email.</p>'}
+  </div>`}).join('')}</div>`;
+ v.querySelectorAll('[data-uaedoc]').forEach(inp=>inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
+  if(f.size>10*1024*1024){alert('This file is larger than 10 MB.');return}
+  const sp=inp.closest('label').querySelector('span');sp.textContent='Uploading…';
+  try{const {data:{session}}=await db.auth.getSession();const fd=new FormData();fd.append('action','upload');fd.append('doc_id',inp.dataset.uaedoc);fd.append('file',f);
+   const r=await fetch(UAE_FN,{method:'POST',headers:{Authorization:'Bearer '+session.access_token},body:fd});const j=await r.json().catch(()=>({}));
+   if(!r.ok||!j.ok)throw Error(j.error||'Upload failed');await loadUae();renderUae()}
+  catch(e){alert(e.message);sp.textContent='Upload'}});
+}
+
 
 // ---------------- Projects ----------------
 async function loadSubs(){
