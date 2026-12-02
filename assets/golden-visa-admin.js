@@ -1,3 +1,4 @@
+const GV_LL={ top: "Top division", second: "Second division", third_lower: "Third division or lower", amateur: "Amateur", none: "No current club" }, GV_CS={ professional: "Professional contract", semi_pro: "Semi-professional", free_agent: "Free agent", retired: "Retired", none: "No contract" }, GV_NT={ senior: "Senior national team", youth: "Youth national team (U17–U23)", none: "Never selected" };
 // Knowledge Hub › Golden Visa — staff view of UAE Golden Visa applications (bov_gv_applications).
 const FN = 'bov-golden-visa';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -64,8 +65,8 @@ export function mount(el, opts) {
       <button type="button" id="gvSend">${a.partner_sent_at ? 'Send to partner again' : 'Send to partner'}</button><button type="button" id="gvDocs" class="btn alt">Open documents</button></div>
      <div id="gvDocList"></div>
      <dl>${f('Email', a.email)}${f('Phone', a.phone)}${f('Nationality', a.nationality)}${f('Date of birth', a.date_of_birth)}${f('Residence', a.country_of_residence)}
-      ${f('Sport / position', [a.sport, a.position].filter(Boolean).join(' · '))}${f('Club / league', [a.current_club, a.league].filter(Boolean).join(' · '))}${f('League level', a.league_level)}${f('Contract', a.contract_status)}
-      ${f('National team', [a.national_team, a.national_team_caps ? a.national_team_caps + ' caps' : ''].filter(Boolean).join(' · '))}${f('International competitions', a.international_competitions ? (a.competitions_detail || 'Yes') : 'No')}
+      ${f('Sport / position', [a.sport, a.position].filter(Boolean).join(' · '))}${f('Club / league', [a.current_club, a.league].filter(Boolean).join(' · '))}${f('League level', GV_LL[a.league_level] || a.league_level)}${f('Contract', GV_CS[a.contract_status] || a.contract_status)}
+      ${f('National team', [GV_NT[a.national_team] || a.national_team, a.national_team_caps ? a.national_team_caps + ' caps' : ''].filter(Boolean).join(' · '))}${f('International competitions', a.international_competitions ? (a.competitions_detail || 'Yes') : 'No')}
       ${f('Titles / awards', a.titles_awards)}${f('Years professional', a.years_professional)}${f('Profile link', a.profile_url)}${f('Family to include', a.family_members ? a.family_members + ' — ' + (a.family_detail || '') : '')}
       ${f('Submitted by', a.submitted_by + (a.agent_name ? ' — ' + [a.agent_name, a.agent_email, a.agent_phone].filter(Boolean).join(', ') : ''))}${f('Applicant notes', a.notes)}${f('Language', a.language)}</dl>
      <label style="display:grid;gap:6px">Staff notes<textarea id="gvNotes" rows="3">${esc(a.staff_notes || '')}</textarea></label>

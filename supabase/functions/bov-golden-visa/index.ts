@@ -70,16 +70,19 @@ async function sendEmail(to: string | string[], subject: string, html: string, r
   return { ok: true };
 }
 
+const LL: Record<string, string> = { top: "Top division", second: "Second division", third_lower: "Third division or lower", amateur: "Amateur", none: "No current club" };
+const CS: Record<string, string> = { professional: "Professional contract", semi_pro: "Semi-professional", free_agent: "Free agent", retired: "Retired", none: "No contract" };
+const NT: Record<string, string> = { senior: "Senior national team", youth: "Youth national team (U17–U23)", none: "Never selected" };
 const LABEL: Record<string, string> = { strong: "Strong candidate", review: "Possible — needs review", unlikely: "Unlikely for now" };
 function summaryTable(a: any) {
   const rows: [string, unknown][] = [
     ["Reference", a.reference], ["Name", a.full_name], ["Nationality", a.nationality], ["Date of birth", a.date_of_birth],
     ["Residence", a.country_of_residence], ["Email", a.email], ["Phone", a.phone], ["Sport / position", [a.sport, a.position].filter(Boolean).join(" · ")],
-    ["Club / league", [a.current_club, a.league].filter(Boolean).join(" · ")], ["League level", a.league_level], ["Contract", a.contract_status],
-    ["National team", [a.national_team, a.national_team_caps ? a.national_team_caps + " caps" : ""].filter(Boolean).join(" · ")],
+    ["Club / league", [a.current_club, a.league].filter(Boolean).join(" · ")], ["League level", LL[a.league_level] || a.league_level], ["Contract", CS[a.contract_status] || a.contract_status],
+    ["National team", [NT[a.national_team] || a.national_team, a.national_team_caps ? a.national_team_caps + " caps" : ""].filter(Boolean).join(" · ")],
     ["International competitions", a.international_competitions ? (a.competitions_detail || "Yes") : "No"], ["Titles / awards", a.titles_awards],
     ["Years professional", a.years_professional], ["Profile link", a.profile_url], ["Family to include", a.family_members ? `${a.family_members} — ${a.family_detail || ""}` : "None"],
-    ["Submitted by", a.submitted_by === "athlete" ? "Athlete" : `${a.submitted_by} — ${[a.agent_name, a.agent_email, a.agent_phone].filter(Boolean).join(", ")}`],
+    ["Submitted by", a.submitted_by === "athlete" ? "Athlete" : `${a.submitted_by === "agent" ? "Agent" : "Staff"} — ${[a.agent_name, a.agent_email, a.agent_phone].filter(Boolean).join(", ")}`],
     ["Notes", a.notes],
   ];
   return '<table style="border-collapse:collapse;font:14px Arial,sans-serif">' + rows.filter(([, v]) => v !== null && v !== undefined && v !== "")
