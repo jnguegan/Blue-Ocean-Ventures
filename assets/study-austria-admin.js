@@ -170,7 +170,7 @@ export function mount(el, opts) {
       <div id="cStatus" class="muted">Loading status…</div>
       <div class="at-bar"><button type="button" id="cStart">Start collection</button><button type="button" id="cRun" class="btn alt">Continue collecting</button><button type="button" id="cStop" class="btn alt" disabled>Stop</button>${admin() ? '<button type="button" id="cRefresh" class="btn alt">Full refresh</button>' : ''}</div>
       <div id="cLog" class="muted" style="font-size:13px"></div>
-      <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Test one page</summary><div class="at-bar"><input id="cUrl" style="flex:1;min-width:260px" value="https://www.studienwahl.at/en"><button type="button" id="cProbe" class="btn alt">Test</button></div><pre id="cOut" hidden></pre></details></div>`;
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Test one page</summary><div class="at-bar"><input id="cUrl" style="flex:1;min-width:260px" value="https://www.studienwahl.at/studien/?page=1&per-page=10"><button type="button" id="cProbe" class="btn alt">Test</button></div><pre id="cOut" hidden></pre></details></div>`;
     const showStatus = s => { $('cStatus').innerHTML = `<strong>${(s.programmes || 0).toLocaleString('en-GB')}</strong> programmes stored · pages to read: <strong>${s.queue.todo}</strong> · read: ${s.queue.done} · errors: ${s.queue.error}`; };
     try { showStatus(await fn({ mode: 'status' })); } catch (e) { $('cStatus').textContent = e.message; }
     const log = t => { $('cLog').innerHTML = esc(t) + '<br>' + $('cLog').innerHTML.split('<br>').slice(0, 8).join('<br>'); };
