@@ -83,7 +83,7 @@ const h1 = (html: string) => { const m = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i
 const prettySlug = (s: string) => s.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 const FIELD_EN: Record<string, string> = {
-  "künstlerische studien": "Art Studies", "ingenieurwissenschaften": "Engineering Sciences", "geisteswissenschaften": "Humanities",
+  "künstlerische studien": "Art Studies", "ingenieurwissenschaften": "Engineering Sciences", "geisteswissenschaften": "Humanities", "geistes- und kulturwissenschaften": "Humanities",
   "rechtswissenschaften": "Law", "medizin/gesundheit": "Medicine/Healthcare", "naturwissenschaften": "Natural Sciences",
   "sozial- und wirtschaftswissenschaften": "Social and Economic Sciences", "lehramtsstudien": "Teacher Training Programmes", "theologische studien": "Theological Studies",
 };
@@ -132,12 +132,18 @@ export function parseProgramme(url: string, html: string) {
   const sIdx = lines.findIndex((l) => /^(Content and focus of the degree programme|Inhalt und Schwerpunkt|Inhalte? und Schwerpunkte?)/i.test(l));
   const sum: string[] = [];
   for (let i = sIdx + 1; sIdx >= 0 && i < lines.length && sum.length < 4; i++) { if (LABEL_RE.test(lines[i]) || /:\s*$/.test(lines[i])) break; sum.push(lines[i]); }
-  const field = f.field ? (FIELD_EN[f.field.toLowerCase()] || f.field) : (path[1] ? prettySlug(path[1]) : null);
+  const groups = (f.field || "").split(/,\s*/).map((g) => FIELD_EN[g.trim().toLowerCase()] || g.trim()).filter(Boolean);
+  const field = groups[0] || (path[1] ? prettySlug(path[1]) : null);
   const abs = (v?: string | null) => v && /^https?:\/\//i.test(v.trim()) ? v.trim().split(/\s/)[0] : null;
   const href = (labels: string[]) => { const v = linkAfter(html, labels); if (!v) return null; try { const u = new URL(v, url); return u.host === HOST ? null : u.href; } catch { return null; } };
   const infoUrl = abs(f.info_url) || href(["URL Studierendeninfo", "URL student information"]);
   const curriculumUrl = abs(f.curriculum_url) || href(["Download Studienplan", "Download curriculum"]);
-  const entrance = none(f.entrance) || (/aufnahmeverfahren|aufnahmetest|admission-procedure|entrance-exam|reihungstest/i.test(infoUrl || "") ? "Admission procedure (see the university admission page)" : null);
+  const prog = `${f.programme || ""} ${title}`.toLowerCase(), instType = (f.inst_type || "").toLowerCase();
+  const entrance = none(f.entrance)
+    || (/aufnahmeverfahren|aufnahmetest|admission-procedure|entrance-exam|reihungstest|eignungs/i.test(infoUrl || "") ? "Admission procedure (see the university admission page)" : null)
+    || (/humanmedizin|zahnmedizin|medizin\b|dental|veterinärmedizin|veterinary|psycholog|pharmaz/.test(prog) ? "Entrance test (restricted programme)" : null)
+    || (groups.includes("Art Studies") ? "Artistic entrance examination" : null)
+    || (/fachhochschule/.test(instType) ? "Selection procedure of the university of applied sciences (application, test and/or interview)" : null);
   const institution = f.institution.replace(/\s*\(https?:[^)]*\)\s*$/, "").trim();
   return {
     source_url: url.split("#")[0], source_id: sourceId, title: title.slice(0, 300), programme: f.programme || null,
@@ -148,7 +154,7 @@ export function parseProgramme(url: string, html: string) {
     languages: langs, language_group: languageGroup(langs),
     entrance_exam: entrance, supplementary_exams: none(f.supplementary), costs: f.costs || null,
     student_info_url: infoUrl, curriculum_url: curriculumUrl,
-    summary: sum.length ? sum.join(" ").replace(/^This study programme is only available in German\.\s*(-->)?\s*/i, "").slice(0, 700) : null, raw: f, last_seen: new Date().toISOString(), active: true,
+    summary: sum.length ? sum.join(" ").replace(/^This study programme is only available in German\.\s*(-->)?\s*/i, "").slice(0, 700) : null, raw: { ...f, field_groups: groups }, last_seen: new Date().toISOString(), active: true,
   };
 }
 
