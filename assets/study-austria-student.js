@@ -5,7 +5,7 @@ const BUCKET = 'study-austria';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const FIELDS = ['Engineering Sciences', 'Social and Economic Sciences', 'Natural Sciences', 'Humanities', 'Medicine/Healthcare', 'Art Studies', 'Law', 'Theological Studies'];
 const CITIES = ['Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Leoben', 'Krems an der Donau', 'St. Pölten', 'Wiener Neustadt', 'Dornbirn', 'Villach'];
-const COUNTRIES = ['RU', 'KZ', 'UZ', 'KG', 'TJ', 'TM', 'BY', 'UA', 'AM', 'AZ', 'GE', 'MD', 'MN', 'OTHER'];
+const COUNTRIES = ['AM', 'AZ', 'BY', 'KZ', 'KG', 'RU', 'TJ', 'UZ', 'OTHER'];
 const LEVELS = ['none', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 const SUBJECTS = ['math', 'physics', 'chemistry', 'biology', 'informatics', 'native_language', 'foreign_language', 'history', 'geography'];
 const DOCS = ['certificate', 'transcript', 'national_exam', 'degree', 'degree_transcript', 'language_certificate', 'cv', 'passport', 'other'];
