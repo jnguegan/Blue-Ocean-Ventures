@@ -141,18 +141,21 @@ begin
       -- language: English-taught needs B2; German-taught needs C1, or A2+ with the preparation programme
       and (case a.language_group
              when 'english' then en >= 4
-             when 'mixed' then en >= 4 or de >= 5 or (de >= 2 and s.prep_ok)
-             when 'german' then de >= 5 or (de >= 2 and s.prep_ok)
+             when 'mixed' then en >= 4 or de >= 5 or s.prep_ok
+             when 'german' then de >= 5 or s.prep_ok
              else false end)
       -- human medicine and dentistry: places for non-EU applicants are almost all reserved; leave out
       and not (a.programme ~* '^(human|zahn)medizin$')
   )
   select p.id, p.title, p.programme, p.level, p.degree, p.field_group, p.institution, p.institution_type, p.location, p.languages, p.language_group,
          p.entrance_exam, p.student_info_url, p.curriculum_url,
-         case when p.entrance_exam is null and (p.language_group <> 'german' or de >= 5) and (s.target_level <> 'bachelor' or supp = 0 or not cis) then 'direct'
+         case when p.entrance_exam is null and (p.language_group = 'english' or (p.language_group = 'mixed' and en >= 4) or de >= 5)
+                   and (s.target_level <> 'bachelor' or (cis and supp = 0)) then 'direct'
               when p.entrance_exam is null then 'conditional' else 'entrance' end,
          array_remove(array[
            case when s.target_level = 'bachelor' and cis and supp > 0 then supp || ' supplementary exam(s) before full admission (University Preparation Programme)' end,
+           case when s.target_level = 'bachelor' and not cis then 'The university checks your school-leaving certificate individually (possible supplementary exams)' end,
+           case when p.language_group in ('german','mixed') and de < 2 and not (p.language_group = 'mixed' and en >= 4) then 'First reach German level A2 (language course) to join the University Preparation Programme' end,
            case when p.language_group in ('german','mixed') and de < 5 and not (p.language_group = 'mixed' and en >= 4) then 'German exam (EPD) in the University Preparation Programme, up to 4 semesters' end,
            case when p.entrance_exam is not null then p.entrance_exam end,
            case when s.target_level in ('master','phd') then 'The university checks that your previous degree is in a relevant field' end
