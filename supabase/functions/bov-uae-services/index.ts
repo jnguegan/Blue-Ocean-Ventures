@@ -11,6 +11,8 @@
 // POST JSON {action:"review_doc", doc_id, decision, note}     staff   → accept / ask again (client emailed when asked again)
 // POST JSON {action:"doc_link", doc_id}                       staff   → 10-minute link to a document
 // POST multipart {action:"upload", doc_id, file}              client  → upload a requested document (own requests only)
+// POST JSON {action:"digest"} + x-cron-key header             cron    → one summary email per request when the client stopped part-way
+// Staff email on uploads: once when every requested document is in, or one summary after 60 minutes without new uploads.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const BUCKET = "uae-services";
@@ -169,6 +171,14 @@ async function signedInUser(db: any, req: Request, anon: string) {
 }
 const owns = (u: any, r: any) => !!u && (r.user_id === u.id || (!!u.email_confirmed_at && String(u.email || "").toLowerCase() === String(r.email || "").toLowerCase()));
 
+function uploadMail(r: any, docs: any[], complete: boolean) {
+  const inn = docs.filter((d) => d.status === "uploaded" || d.status === "accepted"), out = docs.filter((d) => d.status === "requested" || d.status === "rejected");
+  return wrapHtml(`<p><strong>${esc(r.full_name)}</strong> ${complete ? "has uploaded all the requested documents" : "has uploaded some documents and has not uploaded anything for an hour"} for ${esc(r.reference)}.</p>
+   <p><strong>Received (${inn.length}):</strong></p><ul>${inn.map((d) => `<li>${esc(d.label)}</li>`).join("") || "<li>None</li>"}</ul>
+   ${out.length ? `<p><strong>Still missing (${out.length}):</strong></p><ul>${out.map((d) => `<li>${esc(d.label)}</li>`).join("")}</ul>` : ""}
+   <p>Review them in the Knowledge Hub › UAE Services: ${SITE}/knowledge-hub.html</p>`);
+}
+
 async function docLinks(db: any, requestId: string, seconds: number) {
   const { data } = await db.from("bov_uae_documents").select("*").eq("request_id", requestId).in("status", ["uploaded", "accepted"]).order("created_at");
   const out: { label: string; url: string }[] = [];
@@ -215,16 +225,36 @@ Deno.serve(async (req: Request) => {
       if (doc.storage_path) await db.storage.from(BUCKET).remove([doc.storage_path]).catch(() => {});
       await db.from("bov_uae_documents").update({ status: "uploaded", storage_path: path, file_name: file.name.slice(0, 160), uploaded_at: new Date().toISOString(), review_note: null }).eq("id", doc.id);
       await db.from("bov_uae_events").insert({ request_id: r.id, actor: user.id, kind: "document", detail: `Client uploaded: ${doc.label}` });
-      const { data: rest } = await db.from("bov_uae_documents").select("status").eq("request_id", r.id);
+      const { data: rest } = await db.from("bov_uae_documents").select("label,status").eq("request_id", r.id);
       const outstanding = (rest || []).filter((x: any) => x.status === "requested" || x.status === "rejected").length;
-      if (!outstanding && r.status === "documents_requested") await db.from("bov_uae_requests").update({ status: "documents_received" }).eq("id", r.id);
-      await sendEmail(notify, `Document uploaded — ${r.reference} (${r.full_name})`,
-        wrapHtml(`<p><strong>${esc(r.full_name)}</strong> uploaded <strong>${esc(doc.label)}</strong> for ${esc(r.reference)}.</p><p>${outstanding ? outstanding + " document(s) still outstanding." : "All requested documents are now in."}</p><p>Review it in the Knowledge Hub › UAE Services: ${SITE}/knowledge-hub.html</p>`)).catch(() => {});
+      const now = new Date().toISOString();
+      await db.from("bov_uae_requests").update({ last_upload_at: now, ...(!outstanding && r.status === "documents_requested" ? { status: "documents_received" } : {}) }).eq("id", r.id);
+      if (!outstanding) {
+        const s = await sendEmail(notify, `All documents received — ${r.reference} (${r.full_name})`, uploadMail(r, rest || [], true)).catch(() => ({ ok: false }));
+        if (s.ok) await db.from("bov_uae_requests").update({ uploads_notified_at: new Date().toISOString() }).eq("id", r.id);
+      }
       return respond({ ok: true, outstanding });
     }
 
     if (!ctype.includes("application/json")) return respond({ error: "Unsupported request" }, 415);
     const b = await req.json().catch(() => ({}));
+
+    // ---------- scheduled summary (pg_cron every 15 minutes) ----------
+    if (b.action === "digest") {
+      const { data: key } = await db.from("bov_private_settings").select("value").eq("key", "uae_cron_key").maybeSingle();
+      if (!key?.value || req.headers.get("x-cron-key") !== key.value) return respond({ error: "Forbidden" }, 403);
+      const cutoff = new Date(Date.now() - 60 * 60e3).toISOString();
+      const { data: due } = await db.from("bov_uae_requests").select("*").not("last_upload_at", "is", null).lt("last_upload_at", cutoff).limit(50);
+      let sent = 0;
+      for (const r of due || []) {
+        if (r.uploads_notified_at && r.uploads_notified_at >= r.last_upload_at) continue;
+        const { data: docs } = await db.from("bov_uae_documents").select("label,status").eq("request_id", r.id);
+        const missing = (docs || []).filter((x: any) => x.status === "requested" || x.status === "rejected").length;
+        const s = await sendEmail(notify, missing ? `Documents partly received — ${r.reference} (${r.full_name})` : `All documents received — ${r.reference} (${r.full_name})`, uploadMail(r, docs || [], !missing)).catch(() => ({ ok: false }));
+        if (s.ok) { sent++; await db.from("bov_uae_requests").update({ uploads_notified_at: new Date().toISOString() }).eq("id", r.id); }
+      }
+      return respond({ ok: true, sent });
+    }
 
     // ---------- public request ----------
     if (b.action === "submit") {
