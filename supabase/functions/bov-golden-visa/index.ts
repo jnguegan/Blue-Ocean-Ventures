@@ -5,13 +5,13 @@
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   RESEND_API_KEY      required for emails (same Resend account as the auth emails)
-//   GV_PARTNER_EMAIL    processing partner's referral address (kept out of the public repo)
+//   GV_PARTNER_EMAIL    fallback partner address, used only by GV_AUTO_SEND (partners are managed in the Knowledge Hub)
 //   GV_NOTIFY_TO        Blue Ocean inbox for new applications (default info@blueoceanventures.co)
 //   GV_FROM             sender (default "Blue Ocean Ventures <noreply@blueoceanventures.co>")
-//   GV_AUTO_SEND        "true" (default) sends "strong" applications to the partner automatically
+//   GV_AUTO_SEND        "true" (default) sends "strong" applications to GV_PARTNER_EMAIL automatically; set "false" to review everything first
 //
 // POST multipart/form-data  → new application (fields + files passport, photo, cv?)
-// POST JSON {action:"send_partner", id}  (staff JWT) → refer an application to the partner
+// POST JSON {action:"send_partner", id, partner_id}  (staff JWT) → refer an application to a chosen partner (bov_partners)
 // POST JSON {action:"doc_links", id}     (staff JWT) → short-lived links to the documents
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -58,13 +58,13 @@ export function assess(a: any) {
   return { score: Math.min(score, 100), result, reasons: why };
 }
 
-async function sendEmail(to: string | string[], subject: string, html: string, replyTo?: string) {
+async function sendEmail(to: string | string[], subject: string, html: string, replyTo?: string, cc?: string) {
   const key = Deno.env.get("RESEND_API_KEY");
   if (!key) return { ok: false, error: "RESEND_API_KEY not set" };
   const from = Deno.env.get("GV_FROM") || "Blue Ocean Ventures <noreply@blueoceanventures.co>";
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: Array.isArray(to) ? to : [to], subject, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({ from, to: Array.isArray(to) ? to : [to], subject, html, ...(replyTo ? { reply_to: replyTo } : {}), ...(cc ? { cc: [cc] } : {}) }),
   });
   if (!r.ok) return { ok: false, error: "Resend " + r.status + ": " + (await r.text()).slice(0, 200) };
   return { ok: true };
@@ -101,24 +101,24 @@ async function signedLinks(db: any, a: any, seconds: number) {
   return out;
 }
 
-async function referToPartner(db: any, a: any, actor: string | null) {
-  const partner = Deno.env.get("GV_PARTNER_EMAIL");
-  if (!partner) return { ok: false, error: "GV_PARTNER_EMAIL not set" };
+type Partner = { id: string | null; name: string; email: string; contact_name?: string | null };
+async function referToPartner(db: any, a: any, actor: string | null, partner: Partner | null) {
+  if (!partner?.email) return { ok: false, error: "Choose a partner first" };
   if (!a.consent_partner) return { ok: false, error: "Applicant did not consent to sharing with the partner" };
   const links = await signedLinks(db, a, 7 * 24 * 3600);
   const notify = Deno.env.get("GV_NOTIFY_TO") || "info@blueoceanventures.co";
   const html = `<div style="font:15px Arial,sans-serif;color:#26364a">
-   <p>Dear Golden Visa team,</p>
+   <p>Dear ${esc(partner.contact_name || partner.name + " team")},</p>
    <p>Please find below a new referral from <strong>Blue Ocean Ventures</strong> for the UAE Golden Visa (talent route — athlete).</p>
    ${summaryTable(a)}
    <p style="margin-top:16px"><strong>Documents</strong> (secure links, valid 7 days):</p>
    <ul>${links.map((l) => `<li><a href="${esc(l.url)}">${esc(l.label)}</a></li>`).join("") || "<li>No documents uploaded</li>"}</ul>
    <p>Please confirm receipt and the next steps for pre-approval by replying to this email, quoting reference <strong>${esc(a.reference)}</strong>.</p>
    <p>Kind regards,<br>Blue Ocean Ventures</p></div>`;
-  const r = await sendEmail(partner, `Blue Ocean referral ${a.reference} — UAE Golden Visa (athlete): ${a.full_name}`, html, notify);
+  const r = await sendEmail(partner.email, `Blue Ocean referral ${a.reference} — UAE Golden Visa (athlete): ${a.full_name}`, html, notify, notify);
   if (!r.ok) return r;
-  await db.from("bov_gv_applications").update({ status: "sent_to_partner", partner_sent_at: new Date().toISOString() }).eq("id", a.id);
-  await db.from("bov_gv_events").insert({ application_id: a.id, actor, kind: "partner_referral", detail: "Referral emailed to partner" });
+  await db.from("bov_gv_applications").update({ status: "sent_to_partner", partner_sent_at: new Date().toISOString(), partner_id: partner.id, partner_name: partner.name }).eq("id", a.id);
+  await db.from("bov_gv_events").insert({ application_id: a.id, actor, kind: "partner_referral", detail: `Referral emailed to ${partner.name}` });
   return { ok: true };
 }
 
@@ -151,7 +151,13 @@ Deno.serve(async (req: Request) => {
       if (!uuid.test(String(body.id || ""))) return respond({ error: "id must be a UUID" }, 400);
       const { data: a } = await db.from("bov_gv_applications").select("*").eq("id", body.id).maybeSingle();
       if (!a) return respond({ error: "Application not found" }, 404);
-      if (body.action === "send_partner") { const r = await referToPartner(db, a, staff.id); return respond(r, r.ok ? 200 : 502); }
+      if (body.action === "send_partner") {
+        if (!uuid.test(String(body.partner_id || ""))) return respond({ ok: false, error: "Choose a partner first" }, 400);
+        const { data: p } = await db.from("bov_partners").select("id,name,email,contact_name,active,services").eq("id", body.partner_id).maybeSingle();
+        if (!p || !p.active) return respond({ ok: false, error: "That partner is not active" }, 400);
+        if (!(p.services || []).includes("golden_visa")) return respond({ ok: false, error: "That partner does not handle Golden Visa" }, 400);
+        const r = await referToPartner(db, a, staff.id, p); return respond(r, r.ok ? 200 : 502);
+      }
       if (body.action === "doc_links") return respond({ ok: true, links: await signedLinks(db, a, 600) });
       return respond({ error: "Unknown action" }, 400);
     }
@@ -233,7 +239,8 @@ Deno.serve(async (req: Request) => {
 
     let referred = false;
     if (e.result === "strong" && (Deno.env.get("GV_AUTO_SEND") || "true") !== "false") {
-      const r = await referToPartner(db, app, null).catch(() => ({ ok: false }));
+      const pe = Deno.env.get("GV_PARTNER_EMAIL");
+      const r = pe ? await referToPartner(db, app, null, { id: null, name: "Default partner", email: pe }).catch(() => ({ ok: false })) : { ok: false };
       referred = !!r.ok;
     }
     return respond({ success: true, reference: app.reference, result: e.result, referred });

@@ -55,7 +55,7 @@ function hubNavigate(key,updateHash=true){
  }
  $('hubWorkspaceTitle').textContent=chosen.label;
  if(chosen.key==='ecosoc')ecoLoadSaved().catch(()=>{});
- if(chosen.key==='goldenvisa')import('/assets/golden-visa-admin.js').then(m=>m.mount($('gvAdmin'),{db:()=>db,url:URL,key:KEY})).catch(e=>{$('gvAdmin').textContent='Golden Visa could not load: '+e.message});
+ if(chosen.key==='goldenvisa')import('/assets/golden-visa-admin.js').then(m=>m.mount($('gvAdmin'),{db:()=>db,url:URL,key:KEY,isAdmin:()=>['admin','executive_leadership'].includes(phase6Role)})).catch(e=>{$('gvAdmin').textContent='Golden Visa could not load: '+e.message});
  if(chosen.key==='requirements')import('/assets/call-requirements.js').then(m=>m.mount($('callReq'),{db:()=>db,url:URL,key:KEY,isAdmin:()=>['admin','executive_leadership'].includes(phase6Role)})).catch(e=>{$('callReq').textContent='Call Requirements could not load: '+e.message});
  if(chosen.key==='migration')import('/assets/im-patterns.js').then(m=>m.mount($('imPatterns'))).catch(e=>{$('imPatterns').textContent='Charts could not load: '+e.message});
  if(chosen.key==='patterns')import('/assets/eu-patterns.js').then(m=>m.mount($('euPatterns'),{get loadEU(){return window.bovHubPatterns?.loadEU},get areas(){return window.bovHubPatterns?.areas||[]}})).catch(e=>{$('euPatterns').textContent='Charts could not load: '+e.message});
