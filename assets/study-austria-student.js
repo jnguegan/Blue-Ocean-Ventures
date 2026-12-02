@@ -7,9 +7,15 @@ const FIELDS = ['Engineering Sciences', 'Social and Economic Sciences', 'Natural
 const CITIES = ['Wien', 'Graz', 'Linz', 'Salzburg', 'Innsbruck', 'Klagenfurt', 'Leoben', 'Krems an der Donau', 'St. Pölten', 'Wiener Neustadt', 'Dornbirn', 'Villach'];
 const COUNTRIES = ['RU', 'KZ', 'UZ', 'KG', 'TJ', 'TM', 'BY', 'UA', 'AM', 'AZ', 'GE', 'MD', 'MN', 'OTHER'];
 const LEVELS = ['none', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const SUBJECTS = ['math', 'physics', 'chemistry', 'biology', 'informatics', 'native_language', 'foreign_language', 'history', 'geography'];
 const DOCS = ['certificate', 'transcript', 'national_exam', 'degree', 'degree_transcript', 'language_certificate', 'cv', 'passport', 'other'];
 const L = {
  en: { title: 'Study in Austria', intro: 'Tell us about your education and what you want to study. We match you against more than 1,900 Austrian degree programmes and their admission rules.',
+  gr: 'Your final grades (from your transcript)', gr_p: 'Enter the final grade for each subject you studied in the last two school years. Leave empty if you did not study it. We check them against your uploaded transcript.', scale: 'Grading scale', sc: { 5: '5-point (5 = best)', 10: '10-point', 12: '12-point', 100: '100 %' },
+  sub: { math: 'Mathematics', physics: 'Physics', chemistry: 'Chemistry', biology: 'Biology', informatics: 'Computer science', native_language: 'Native language & literature', foreign_language: 'Foreign language (English, German…)', history: 'History', geography: 'Geography' },
+  edit: 'Edit my profile', sum: 'Your profile', grades_req: 'Please enter at least 3 grades from your transcript.', req_doc: 'required',
+  needs: { profile: 'Save your profile first.', certificate: 'Upload your school-leaving certificate (or your degree) to see your preview.', transcript: 'Upload your transcript of grades to see your preview.', grades: 'Enter your grades in your profile to see your preview.' },
+  t_strong: 'strong match', t_cond: 'possible with conditions', t_unl: 'unlikely (selective, weak grades)', t_np: 'not possible (too many supplementary exams)', cities_first: 'Your preferred cities are shown first in the report.',
   st: { draft: 'Profile not finished', submitted: 'Profile saved', payment_pending: 'Report requested · payment to be arranged', paid: 'Payment received · report in preparation', released: 'Your report is ready', closed: 'Closed' },
   s1: '1 · Your profile', s2: '2 · Your documents', s3: '3 · Your free preview', s4: 'Your personal admission report',
   you: 'About you', full_name: 'Full name', phone: 'Phone / WhatsApp / Telegram', nationality: 'Nationality', dob: 'Date of birth',
@@ -28,10 +34,15 @@ const L = {
   pend_h: 'Payment to be arranged', pend_p: 'Thank you. We have received your request and will contact you by email with the payment details. Your report will appear here as soon as the payment is received.',
   paid_p: 'Thank you, your payment has been received. Your report is being prepared and will appear here shortly.',
   r_gen: 'Prepared on', r_note: 'Note from our team', r_rule: 'Your certificate', r_check: 'Your document checklist', r_progs: 'Programmes that match you', r_apply: 'Admission / apply', r_curr: 'Curriculum', r_print: 'Download / print as PDF',
-  tier: { direct: 'You meet the requirements', conditional: 'Admission with conditions', entrance: 'Entrance test or interview' },
+  tier: { strong: 'Strong match', conditional: 'Possible with conditions', unlikely: 'Unlikely — selective programme' },
   check: ['School-leaving certificate and transcript — with the required legalisation', 'National exam results (if your country has one)', 'Certified translation into German or English of every document', 'Passport', 'Language certificate (German or English) if you have one', 'University transcripts and diploma, if you studied'],
   disc: 'Based on the published requirements and your documents. Admission is not guaranteed; each university makes its own decision. Always check the deadline on the university page.' },
  ru: { title: 'Учёба в Австрии', intro: 'Расскажите о своём образовании и о том, что хотите изучать. Мы сопоставим ваш профиль с более чем 1 900 программами австрийских вузов и их правилами приёма.',
+  gr: 'Итоговые оценки (из приложения к аттестату)', gr_p: 'Укажите итоговую оценку по каждому предмету, который вы изучали в последние два года школы. Оставьте пустым, если не изучали. Мы сверим оценки с загруженным приложением.', scale: 'Шкала оценок', sc: { 5: '5-балльная (5 = лучшая)', 10: '10-балльная', 12: '12-балльная', 100: '100 %' },
+  sub: { math: 'Математика', physics: 'Физика', chemistry: 'Химия', biology: 'Биология', informatics: 'Информатика', native_language: 'Родной язык и литература', foreign_language: 'Иностранный язык (английский, немецкий…)', history: 'История', geography: 'География' },
+  edit: 'Изменить профиль', sum: 'Ваш профиль', grades_req: 'Укажите хотя бы 3 оценки из приложения к аттестату.', req_doc: 'обязательно',
+  needs: { profile: 'Сначала сохраните профиль.', certificate: 'Загрузите аттестат (или диплом), чтобы увидеть результат.', transcript: 'Загрузите приложение с оценками, чтобы увидеть результат.', grades: 'Укажите оценки в профиле, чтобы увидеть результат.' },
+  t_strong: 'хорошее соответствие', t_cond: 'возможно с условиями', t_unl: 'маловероятно (конкурсный отбор, слабые оценки)', t_np: 'невозможно (слишком много доп. экзаменов)', cities_first: 'Предпочитаемые города будут показаны в отчёте первыми.',
   st: { draft: 'Профиль не заполнен', submitted: 'Профиль сохранён', payment_pending: 'Отчёт запрошен · оплата будет согласована', paid: 'Оплата получена · отчёт готовится', released: 'Ваш отчёт готов', closed: 'Закрыто' },
   s1: '1 · Ваш профиль', s2: '2 · Ваши документы', s3: '3 · Бесплатный предварительный результат', s4: 'Ваш персональный отчёт о поступлении',
   you: 'О вас', full_name: 'ФИО', phone: 'Телефон / WhatsApp / Telegram', nationality: 'Гражданство', dob: 'Дата рождения',
@@ -50,10 +61,15 @@ const L = {
   pend_h: 'Оплата будет согласована', pend_p: 'Спасибо. Мы получили ваш запрос и свяжемся с вами по электронной почте, чтобы сообщить реквизиты для оплаты. Отчёт появится здесь сразу после поступления оплаты.',
   paid_p: 'Спасибо, оплата получена. Ваш отчёт готовится и скоро появится здесь.',
   r_gen: 'Подготовлен', r_note: 'Комментарий нашей команды', r_rule: 'Ваш аттестат', r_check: 'Список документов', r_progs: 'Подходящие программы', r_apply: 'Приём / подать заявление', r_curr: 'Учебный план', r_print: 'Скачать / распечатать PDF',
-  tier: { direct: 'Вы соответствуете требованиям', conditional: 'Зачисление с условиями', entrance: 'Вступительный тест или собеседование' },
+  tier: { strong: 'Хорошее соответствие', conditional: 'Возможно с условиями', unlikely: 'Маловероятно — конкурсный отбор' },
   check: ['Аттестат и приложение с оценками — с необходимой легализацией', 'Результаты госэкзаменов (если есть в вашей стране)', 'Заверенный перевод каждого документа на немецкий или английский', 'Паспорт', 'Языковой сертификат (немецкий или английский), если есть', 'Академическая справка и диплом, если вы учились в вузе'],
   disc: 'На основе опубликованных требований и ваших документов. Поступление не гарантировано; решение принимает каждый университет. Всегда проверяйте сроки на странице университета.' },
  de: { title: 'Studieren in Österreich', intro: 'Erzählen Sie uns von Ihrer Ausbildung und was Sie studieren möchten. Wir gleichen Ihr Profil mit über 1.900 österreichischen Studien und deren Zulassungsregeln ab.',
+  gr: 'Ihre Abschlussnoten (aus dem Notenblatt)', gr_p: 'Geben Sie die Abschlussnote für jedes Fach an, das Sie in den letzten zwei Schuljahren hatten. Leer lassen, wenn nicht belegt. Wir prüfen die Noten anhand Ihres hochgeladenen Notenblatts.', scale: 'Notenskala', sc: { 5: '5er-Skala (5 = beste)', 10: '10er-Skala', 12: '12er-Skala', 100: '100 %' },
+  sub: { math: 'Mathematik', physics: 'Physik', chemistry: 'Chemie', biology: 'Biologie', informatics: 'Informatik', native_language: 'Muttersprache & Literatur', foreign_language: 'Fremdsprache (Englisch, Deutsch…)', history: 'Geschichte', geography: 'Geografie' },
+  edit: 'Profil bearbeiten', sum: 'Ihr Profil', grades_req: 'Bitte geben Sie mindestens 3 Noten aus Ihrem Notenblatt an.', req_doc: 'erforderlich',
+  needs: { profile: 'Speichern Sie zuerst Ihr Profil.', certificate: 'Laden Sie Ihr Reifezeugnis (oder Ihren Abschluss) hoch, um die Vorschau zu sehen.', transcript: 'Laden Sie Ihr Notenblatt hoch, um die Vorschau zu sehen.', grades: 'Geben Sie Ihre Noten im Profil an, um die Vorschau zu sehen.' },
+  t_strong: 'sehr passend', t_cond: 'möglich mit Auflagen', t_unl: 'unwahrscheinlich (Auswahlverfahren, schwache Noten)', t_np: 'nicht möglich (zu viele Ergänzungsprüfungen)', cities_first: 'Ihre bevorzugten Städte stehen im Bericht an erster Stelle.',
   st: { draft: 'Profil nicht vollständig', submitted: 'Profil gespeichert', payment_pending: 'Bericht angefragt · Zahlung wird vereinbart', paid: 'Zahlung erhalten · Bericht in Vorbereitung', released: 'Ihr Bericht ist fertig', closed: 'Abgeschlossen' },
   s1: '1 · Ihr Profil', s2: '2 · Ihre Dokumente', s3: '3 · Ihre kostenlose Vorschau', s4: 'Ihr persönlicher Zulassungsbericht',
   you: 'Über Sie', full_name: 'Vollständiger Name', phone: 'Telefon / WhatsApp / Telegram', nationality: 'Staatsangehörigkeit', dob: 'Geburtsdatum',
@@ -72,7 +88,7 @@ const L = {
   pend_h: 'Zahlung wird vereinbart', pend_p: 'Vielen Dank. Wir haben Ihre Anfrage erhalten und melden uns per E-Mail mit den Zahlungsdetails. Ihr Bericht erscheint hier, sobald die Zahlung eingegangen ist.',
   paid_p: 'Vielen Dank, Ihre Zahlung ist eingegangen. Ihr Bericht wird vorbereitet und erscheint in Kürze hier.',
   r_gen: 'Erstellt am', r_note: 'Hinweis unseres Teams', r_rule: 'Ihr Zeugnis', r_check: 'Ihre Dokumenten-Checkliste', r_progs: 'Passende Studien', r_apply: 'Zulassung / Bewerbung', r_curr: 'Curriculum', r_print: 'Als PDF herunterladen / drucken',
-  tier: { direct: 'Sie erfüllen die Voraussetzungen', conditional: 'Zulassung mit Auflagen', entrance: 'Aufnahmetest oder Gespräch' },
+  tier: { strong: 'Sehr passend', conditional: 'Möglich mit Auflagen', unlikely: 'Unwahrscheinlich — Auswahlverfahren' },
   check: ['Reifezeugnis und Notenblatt — mit der vorgeschriebenen Beglaubigung', 'Ergebnisse der nationalen Prüfung (falls vorhanden)', 'Beglaubigte Übersetzung jedes Dokuments ins Deutsche oder Englische', 'Reisepass', 'Sprachzertifikat (Deutsch oder Englisch), falls vorhanden', 'Studienerfolgsnachweis und Diplom, falls Sie studiert haben'],
   disc: 'Auf Grundlage der veröffentlichten Voraussetzungen und Ihrer Dokumente. Die Zulassung ist nicht garantiert; jede Hochschule entscheidet selbst. Prüfen Sie immer die Frist auf der Seite der Hochschule.' },
 };
@@ -100,7 +116,7 @@ const CSS = `
 export function mount(view, { db, user }) {
   if (!document.getElementById('stuStyle')) { const s = document.createElement('style'); s.id = 'stuStyle'; s.textContent = CSS; document.head.appendChild(s); }
   let lang = 'en'; try { const q = new URLSearchParams(location.search).get('lang'); const b = (navigator.language || 'en').slice(0, 2); const l = q || localStorage.getItem('bov-language') || (['ru', 'kk', 'uz', 'ky', 'tg', 'be', 'uk', 'hy', 'az'].includes(b) ? 'ru' : b); lang = L[l] ? l : 'en'; } catch {}
-  let s = null, docs = [], preview = null, msg = '';
+  let s = null, docs = [], preview = null, msg = '', editing = false;
   const t = () => L[lang];
   async function load() {
     const { data, error } = await db.from('bov_at_students').select('*').eq('user_id', user.id).maybeSingle();
@@ -118,17 +134,27 @@ export function mount(view, { db, user }) {
     const T = t(), st = s?.status || 'draft', locked = ['payment_pending', 'paid', 'released', 'closed'].includes(st);
     const pc = st === 'released' ? 'go' : ['payment_pending', 'paid'].includes(st) ? 'wait' : '';
     let h = `<div id="stuRoot"><div class="s-card"><div class="top"><div><h2 style="font-size:22px">${esc(T.title)}</h2><span class="pill ${pc}">${esc(T.st[st])}</span>${s ? ` <span class="status">${esc(s.reference)}</span>` : ''}</div>
-      <div class="lang">${['en', 'ru', 'de'].map(l => `<button type="button" data-l="${l}" aria-pressed="${l === lang}">${l.toUpperCase()}</button>`).join('')}</div></div><p class="lead" style="margin:10px 0 0">${esc(T.intro)}</p></div>`;
+      <div class="lang">${['en', 'ru', 'de'].map(l => `<button type="button" data-l="${l}" aria-pressed="${l === lang}">${l.toUpperCase()}</button>`).join('')}</div></div>${s ? '' : `<p class="lead" style="margin:10px 0 0">${esc(T.intro)}</p>`}</div>`;
     if (st === 'released' && s.report) h += report(T);
     else if (st === 'payment_pending') h += `<div class="s-card"><h2>${esc(T.pend_h)}</h2><p>${esc(T.pend_p)}</p></div>`;
     else if (st === 'paid') h += `<div class="s-card"><h2>${esc(T.st.paid)}</h2><p>${esc(T.paid_p)}</p></div>`;
-    if (!['released'].includes(st)) {
+    if (!['released'].includes(st) && s && !editing) {
+      const g = s.grades || {};
+      h += `<div class="s-card"><div class="top"><h2>${esc(T.sum)}</h2>${locked ? '' : `<button class="btn alt noprint" type="button" id="fEdit">${esc(T.edit)}</button>`}</div>
+        <p style="font-size:14px;margin:6px 0">${esc([s.full_name, CN[s.certificate_country] || s.certificate_country, s.school_years ? s.school_years + ' ' + T.years.toLowerCase() : '', T.tl[s.target_level] || '', (s.target_fields || []).map(f => T.fd[f] || f).join(', ')].filter(Boolean).join(' · '))}</p>
+        <p class="status" style="margin:0">${esc(T.de)}: ${esc(s.german_level === 'none' ? T.none : s.german_level)} · ${esc(T.en)}: ${esc(s.english_level === 'none' ? T.none : s.english_level)}${Number(s.uni_years) ? ' · ' + esc(T.uyears) + ': ' + esc(s.uni_years) : ''}</p>
+        ${Object.keys(g).length ? `<p class="status" style="margin:6px 0 0">${SUBJECTS.filter(k => g[k]).map(k => esc(T.sub[k]) + ' ' + esc(g[k]) + '/' + esc(s.grade_scale || 5)).join(' · ')}</p>` : ''}</div>`;
+    }
+    if (!['released'].includes(st) && (!s || editing)) {
       h += `<div class="s-card"><h2>${esc(T.s1)}</h2><fieldset ${locked ? 'disabled' : ''} style="border:0;padding:0;margin:0">
         <h3>${esc(T.you)}</h3><div class="g2"><div>${inp('fName', T.full_name, s?.full_name)}</div><div>${inp('fPhone', T.phone, s?.phone)}</div><div>${inp('fNat', T.nationality, s?.nationality)}</div><div>${inp('fDob', T.dob, s?.date_of_birth, 'date')}</div></div>
         <h3>${esc(T.school)}</h3><div class="g3"><div><label for="fCc">${esc(T.cc)} *</label><select id="fCc"><option value="">—</option>${opt(COUNTRIES, s?.certificate_country, c => CN[c])}</select></div>
           <div><label for="fCt">${esc(T.ctype)}</label><select id="fCt"><option value="">—</option>${opt(Object.keys(T.ct), s?.certificate_type, k => T.ct[k])}</select></div>
           <div><label for="fYears">${esc(T.years)} *</label><select id="fYears"><option value="">—</option>${opt([10, 11, 12], s?.school_years)}</select></div>
           <div>${inp('fCyear', T.cyear, s?.certificate_year, 'number')}</div><div>${inp('fAvg', T.avg, s?.grade_average)}</div><div>${inp('fExam', T.nexam, s?.national_exam)}</div></div>
+        <h3>${esc(T.gr)}</h3><p class="status" style="margin:0 0 6px">${esc(T.gr_p)}</p>
+        <div class="g3"><div><label for="fScale">${esc(T.scale)}</label><select id="fScale">${opt([5, 10, 12, 100], s?.grade_scale || 5, v => T.sc[v])}</select></div>
+        ${SUBJECTS.map(k => `<div><label for="g_${k}">${esc(T.sub[k])}</label><input id="g_${k}" class="fG" data-k="${k}" type="number" min="0" step="0.1" value="${esc((s?.grades || {})[k] ?? '')}"></div>`).join('')}</div>
         <h3>${esc(T.uni)}</h3><div class="g2"><div><label for="fUy">${esc(T.uyears)}</label><select id="fUy">${opt([0, 1, 2, 3, 4], s ? Math.min(4, Number(s.uni_years) || 0) : 0, v => v === 4 ? '4+' : String(v))}</select></div><div>${inp('fUf', T.ufield, s?.uni_field)}</div>
           <div><label for="fDl">${esc(T.dlevel)}</label><select id="fDl">${opt(Object.keys(T.dl), s?.degree_level || 'none', k => T.dl[k])}</select></div><div>${inp('fDf', T.dfield, s?.degree_field)}</div></div>
         <h3>${esc(T.langs)}</h3><div class="g3"><div><label for="fDe">${esc(T.de)}</label><select id="fDe">${opt(LEVELS, s?.german_level || 'none', v => v === 'none' ? T.none : v)}</select></div>
@@ -139,11 +165,14 @@ export function mount(view, { db, user }) {
         <label>${esc(T.cities)}</label><div class="chips">${CITIES.map(c => `<label><input type="checkbox" class="fC" value="${esc(c)}" ${(s?.preferred_cities || []).includes(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div>
         <label for="fNotes">${esc(T.notes)}</label><textarea id="fNotes" rows="2">${esc(s?.notes || '')}</textarea>
         ${locked ? '' : `<div class="navrow noprint"><span class="status" id="fMsg">${esc(msg)}</span><button class="btn" type="button" id="fSave">${esc(T.save)}</button></div>`}</fieldset></div>`;
-      if (s) {
-        h += `<div class="s-card"><h2>${esc(T.s2)}</h2><p class="status">${esc(T.ftypes)}</p>${DOCS.map(k => { const have = docs.filter(d => d.kind === k); return `<div class="doc"><div><b>${esc(T.dk[k])}</b>${have.map(d => `<br><small>${esc(d.file_name)} ${locked ? '' : `· <a href="#" data-del="${d.id}">${esc(T.del)}</a>`}</small>`).join('')}</div>${locked ? '' : `<label class="btn alt noprint" style="margin:0;cursor:pointer"><span>${esc(T.up)}</span><input type="file" hidden data-kind="${k}" accept="application/pdf,image/*,.doc,.docx"></label>`}</div>`; }).join('')}</div>`;
-        h += `<div class="s-card"><h2>${esc(T.s3)}</h2>${preview && preview.total ? `<div class="top"><div><span class="big">${preview.total}</span> <span>${esc(T.pv_total)}</span></div></div>${(s.preferred_cities || []).length ? `<p class="status" style="margin:6px 0 0">${esc(T.pv_filt)}: <b>${esc(s.preferred_cities.join(', '))}</b> — ${esc(T.pv_clear)}</p>` : ''}
-          <div class="kp"><div><b>${preview.institutions}</b><span>${esc(T.pv_inst)}</span></div><div><b>${preview.direct}</b><span>${esc(T.pv_direct)}</span></div><div><b>${preview.conditional}</b><span>${esc(T.pv_cond)}</span></div><div><b>${preview.entrance}</b><span>${esc(T.pv_ent)}</span></div></div>
-          <div class="g2"><div><h3>${esc(T.pv_field)}</h3>${bars(preview.by_field)}</div><div><h3>${esc(T.pv_city)}</h3>${bars(preview.by_city)}</div></div>` : `<p class="status">${esc(T.pv_none)}</p>`}</div>`;
+    }
+    if (!['released'].includes(st) && s && !editing) {
+      {
+        h += `<div class="s-card"><h2>${esc(T.s2)}</h2><p class="status">${esc(T.ftypes)}</p>${DOCS.map(k => { const have = docs.filter(d => d.kind === k); return `<div class="doc"><div><b>${esc(T.dk[k])}</b>${k === 'certificate' || (k === 'transcript' && s.target_level === 'bachelor') || (k === 'degree' && s.target_level !== 'bachelor') ? ` <span class="pill wait">${esc(T.req_doc)}</span>` : ''}${have.map(d => `<br><small>${esc(d.file_name)} ${locked ? '' : `· <a href="#" data-del="${d.id}">${esc(T.del)}</a>`}</small>`).join('')}</div>${locked ? '' : `<label class="btn alt noprint" style="margin:0;cursor:pointer"><span>${esc(T.up)}</span><input type="file" hidden data-kind="${k}" accept="application/pdf,image/*,.doc,.docx"></label>`}</div>`; }).join('')}</div>`;
+        h += `<div class="s-card"><h2>${esc(T.s3)}</h2>${preview && preview.total ? `<div class="top"><div><span class="big">${preview.total}</span> <span>${esc(T.pv_total)}</span></div></div>${(s.preferred_cities || []).length ? `<p class="status" style="margin:6px 0 0">${esc(T.cities_first)}</p>` : ''}
+          <div class="kp"><div><b>${preview.institutions}</b><span>${esc(T.pv_inst)}</span></div><div><b>${preview.strong}</b><span>${esc(T.t_strong)}</span></div><div><b>${preview.conditional}</b><span>${esc(T.t_cond)}</span></div><div><b>${preview.unlikely}</b><span>${esc(T.t_unl)}</span></div></div>
+          ${preview.not_possible ? `<p class="status">+ ${preview.not_possible} ${esc(T.t_np)}</p>` : ''}
+          <div class="g2"><div><h3>${esc(T.pv_field)}</h3>${bars(preview.by_field)}</div><div><h3>${esc(T.pv_city)}</h3>${bars(preview.by_city)}</div></div>` : `<p class="status">${esc(preview && preview.needs ? T.needs[preview.needs] : (preview && preview.total === 0 ? '0 ' + T.pv_total : T.pv_none))}</p>`}</div>`;
         if (!locked && preview && preview.total) {
           const ok = docs.some(d => d.kind === 'certificate' || d.kind === 'degree');
           h += `<div class="buy noprint"><div><h2>${esc(T.buy_h)}</h2><p style="margin:0;opacity:.9">${esc(T.buy_p)}</p></div><div><button class="btn" type="button" id="fBuy" ${ok ? '' : 'disabled'}>${esc(T.buy)}</button>${ok ? '' : `<p style="margin:6px 0 0;font-size:13px;opacity:.85">${esc(T.buy_need)}</p>`}</div></div>`;
@@ -155,7 +184,7 @@ export function mount(view, { db, user }) {
   }
   function report(T) {
     const r = s.report || {}, ps = r.programmes || [];
-    const groups = ['direct', 'conditional', 'entrance'].map(k => [k, ps.filter(p => p.tier === k)]).filter(g => g[1].length);
+    const groups = ['strong', 'conditional', 'unlikely'].map(k => [k, ps.filter(p => p.tier === k)]).filter(g => g[1].length);
     return `<div class="s-card"><div class="top"><h2>${esc(T.s4)}</h2><button class="btn alt noprint" type="button" onclick="window.print()">${esc(T.r_print)}</button></div>
       <p class="status">${esc(T.r_gen)} ${esc(new Date(r.generated_at || s.released_at).toLocaleDateString())} · ${esc(s.reference)}</p>
       ${r.note ? `<div class="okbox" style="margin:10px 0"><b>${esc(T.r_note)}:</b> ${esc(r.note)}</div>` : ''}
@@ -170,6 +199,7 @@ export function mount(view, { db, user }) {
   function wire() {
     const $ = id => view.querySelector('#' + id);
     view.querySelectorAll('[data-l]').forEach(b => b.onclick = async () => { lang = b.dataset.l; try { localStorage.setItem('bov-language', lang); } catch {} if (s && !['paid', 'released', 'closed'].includes(s.status)) await db.from('bov_at_students').update({ language: lang }).eq('id', s.id); render(); });
+    if ($('fEdit')) $('fEdit').onclick = () => { editing = true; render(); };
     if ($('fSave')) $('fSave').onclick = async () => {
       const v = id => $(id).value.trim();
       const row = { user_id: user.id, email: user.email, language: lang, full_name: v('fName') || null, phone: v('fPhone') || null, nationality: v('fNat') || null, date_of_birth: v('fDob') || null,
@@ -178,12 +208,15 @@ export function mount(view, { db, user }) {
         german_level: v('fDe'), english_level: v('fEn'), language_certificates: v('fCerts') || null, prep_ok: $('fPrep').checked, target_level: v('fTl') || null,
         target_fields: [...view.querySelectorAll('.fF:checked')].map(c => c.value), preferred_cities: [...view.querySelectorAll('.fC:checked')].map(c => c.value),
         start_semester: v('fStart') || null, interests: v('fInt') || null, notes: v('fNotes') || null };
+      row.grade_scale = parseInt(v('fScale'), 10) || 5;
+      row.grades = {}; view.querySelectorAll('.fG').forEach(i => { const n = parseFloat(i.value); if (n > 0) row.grades[i.dataset.k] = n; });
       if (!row.certificate_country || !row.school_years || !row.target_level) { $('fMsg').textContent = t().req; return; }
+      if (row.target_level === 'bachelor' && Object.keys(row.grades).length < 3) { $('fMsg').textContent = t().grades_req; return; }
       row.status = 'submitted';
       $('fSave').disabled = true;
       const r = s ? await db.from('bov_at_students').update(row).eq('id', s.id) : await db.from('bov_at_students').insert(row);
       if (r.error) { $('fMsg').textContent = r.error.message; $('fSave').disabled = false; return; }
-      msg = t().saved; await load(); msg = '';
+      msg = t().saved; editing = false; await load(); msg = '';
     };
     view.querySelectorAll('input[data-kind]').forEach(inp => inp.onchange = async () => {
       const f = inp.files[0]; if (!f) return; if (f.size > 10 * 1024 * 1024) { alert('Max 10 MB'); return; }

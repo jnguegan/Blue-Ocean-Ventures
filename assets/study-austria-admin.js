@@ -33,7 +33,7 @@ const CSS = `
 #atRoot .at-t th,#atRoot .at-t td{padding:7px 8px;border-bottom:1px solid #e3eaf3;text-align:left;vertical-align:top}
 #atRoot .at-t tr.click{cursor:pointer}#atRoot .at-t tr.click:hover{background:#f4f8fd}
 #atRoot .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#e8f0fa;color:#17365c;margin:0 4px 2px 0}
-#atRoot .tag.warn{background:#fff3dc;color:#7a4b00}#atRoot .tag.ok{background:#e3f4ea;color:#155c32}
+#atRoot .tag.warn{background:#fff3dc;color:#7a4b00}#atRoot .tag.ok{background:#e3f4ea;color:#155c32}#atRoot .tag.bad{background:#fde8e8;color:#8a1c1c}
 #atRoot dl{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;margin:10px 0;font-size:14px}#atRoot dt{color:#5b6b7f}#atRoot dd{margin:0}
 #atRoot pre{white-space:pre-wrap;font-size:12px;background:#f5f8fc;border:1px solid #dce6f0;border-radius:8px;padding:10px;max-height:320px;overflow:auto}
 #atRoot .at-tabs{display:flex;gap:6px;border-bottom:1px solid #dce6f0;margin:6px 0 4px}
@@ -180,18 +180,18 @@ export function mount(el, opts) {
       db().from('bov_at_student_staff').select('*').eq('student_id', x.id).maybeSingle()]);
     const f = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
     const matches = m || [];
-    const TIER = { direct: ['ok', 'Meets requirements'], conditional: ['warn', 'With conditions'], entrance: ['warn', 'Entrance test / interview'] };
+    const TIER = { strong: ['ok', 'Strong match'], conditional: ['warn', 'With conditions'], unlikely: ['bad', 'Unlikely'], not_possible: ['bad', 'Not possible'] };
     box.innerHTML = `<div class="at-card"><h3 style="margin:0">${esc(x.full_name || x.email)} <span class="tag ${SST[x.status][0]}">${esc(SST[x.status][1])}</span></h3>
       <p class="muted" style="margin:4px 0">${esc(x.reference)} · ${esc(x.email || '')} · ${esc(x.phone || '')} · language ${esc(x.language)}${x.requested_at ? ' · requested ' + esc(day(x.requested_at)) : ''}${x.paid_at ? ' · paid ' + esc(day(x.paid_at)) : ''}${x.released_at ? ' · released ' + esc(day(x.released_at)) : ''}</p>
       <div class="at-bar">${x.status !== 'paid' && x.status !== 'released' ? '<button type="button" id="sPaid">Mark as paid</button>' : ''}<button type="button" id="sRelease" class="btn ${x.status === 'paid' ? '' : 'alt'}">${x.status === 'released' ? 'Release again (update report)' : 'Release report'}</button></div>
-      <dl>${f('Nationality', x.nationality)}${f('Date of birth', x.date_of_birth)}${f('Certificate', [x.certificate_country, x.certificate_type, x.school_years ? x.school_years + ' years' : '', x.certificate_year].filter(Boolean).join(' · '))}${f('Average grade', x.grade_average)}${f('National exam', x.national_exam)}
+      <dl>${f('Nationality', x.nationality)}${f('Date of birth', x.date_of_birth)}${f('Certificate', [x.certificate_country, x.certificate_type, x.school_years ? x.school_years + ' years' : '', x.certificate_year].filter(Boolean).join(' · '))}${f('Average grade', x.grade_average)}${f('National exam', x.national_exam)}${f('Grades (scale ' + (x.grade_scale || 5) + ')', Object.entries(x.grades || {}).map(([k, v]) => k.replace('_', ' ') + ' ' + v).join(' · '))}
         ${f('University study', Number(x.uni_years) ? x.uni_years + ' year(s) · ' + (x.uni_field || '') : 'None')}${f('Degree', x.degree_level !== 'none' ? x.degree_level + ' · ' + (x.degree_field || '') : '')}${f('German / English', (x.german_level || 'none') + ' / ' + (x.english_level || 'none'))}${f('Language certificates', x.language_certificates)}
         ${f('Preparation programme OK', x.prep_ok ? 'Yes' : 'No')}${f('Wants', [x.target_level, (x.target_fields || []).join(', ')].filter(Boolean).join(' · '))}${f('Cities', (x.preferred_cities || []).join(', '))}${f('Start', x.start_semester)}${f('Interests', x.interests)}${f('Notes', x.notes)}</dl>
       <h4 style="margin:14px 0 4px">Documents (${(docs || []).length})</h4>${(docs || []).map(d => `<div style="font-size:14px;margin:4px 0">${esc(DK[d.kind] || d.kind)} · <a href="#" data-doc="${esc(d.storage_path)}">${esc(d.file_name || 'file')} ↗</a></div>`).join('') || '<p class="muted">No documents yet.</p>'}
       <label style="display:grid;gap:6px;margin-top:12px">Note to the student (shown at the top of the report)<textarea id="sNote" rows="2">${esc(x.report?.note || '')}</textarea></label>
       <label style="display:grid;gap:6px;margin-top:10px">Private staff notes (payment, contacts…)<textarea id="sStaff" rows="2">${esc(note?.staff_notes || '')}</textarea></label>
       <div class="at-bar"><button type="button" id="sSaveNote" class="btn alt">Save staff notes</button></div>
-      <h4 style="margin:14px 0 4px">Matching programmes (${matches.length}) — untick any you don't want in the report</h4>
+      <h4 style="margin:14px 0 4px">Matching programmes (${matches.length}) — untick any you don't want in the report. "Not possible" ones are never included.</h4>
       ${me ? `<p class="muted">${esc(me.message)}</p>` : ''}
       <div style="overflow:auto;max-height:480px"><table class="at-t"><tr><th></th><th>Programme</th><th>Institution</th><th>Language</th><th>Result</th><th>Notes</th></tr>
       ${matches.map(p => `<tr><td><input type="checkbox" class="sInc" value="${p.programme_id}" checked></td><td>${esc(p.title)}${p.student_info_url ? `<br><a href="${esc(p.student_info_url)}" target="_blank" rel="noopener"><small>admission ↗</small></a>` : ''}</td><td>${esc(p.institution)}<br><small>${esc(p.location || '')}</small></td><td>${esc((p.languages || []).join(', '))}</td><td><span class="tag ${TIER[p.tier][0]}">${TIER[p.tier][1]}</span></td><td><small>${(p.notes || []).map(esc).join('<br>')}</small></td></tr>`).join('')}</table></div></div>`;
