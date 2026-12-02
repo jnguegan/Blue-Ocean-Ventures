@@ -50,7 +50,7 @@ export function mount(el, opts) {
   if (!document.getElementById('atStyle')) { const s = document.createElement('style'); s.id = 'atStyle'; s.textContent = CSS; document.head.appendChild(s); }
   el.innerHTML = `<div id="atRoot">
    <p class="muted">Every Austrian degree programme from the ministry database <a href="https://www.studienwahl.at/en" target="_blank" rel="noopener">studienwahl.at</a>, with the admission rules for students from Russia, Central Asia and the other CIS countries. Staff only — students only ever see their own tailored report.</p>
-   <div class="at-tabs" role="tablist"><button type="button" data-t="overview" aria-selected="true">Overview</button><button type="button" data-t="programmes">Programmes</button><button type="button" data-t="rules">Country rules</button><button type="button" data-t="collector">Collector</button></div>
+   <div class="at-tabs" role="tablist"><button type="button" data-t="overview" aria-selected="true">Overview</button><button type="button" data-t="programmes">Programmes</button><button type="button" data-t="students">Students</button><button type="button" data-t="rules">Country rules</button><button type="button" data-t="collector">Collector</button></div>
    <div id="atView"></div></div>`;
   const $ = id => el.querySelector('#' + id);
   let rows = [], rules = [], tab = 'overview', page = 0, map = null, collecting = false;
@@ -81,7 +81,7 @@ export function mount(el, opts) {
   }
   function render() {
     el.querySelectorAll('.at-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === tab)));
-    if (tab === 'overview') overview(); else if (tab === 'programmes') programmes(); else if (tab === 'rules') rulesView(); else collector();
+    if (tab === 'overview') overview(); else if (tab === 'programmes') programmes(); else if (tab === 'students') students(); else if (tab === 'rules') rulesView(); else collector();
   }
   function overview() {
     if (map) { map.remove(); map = null; }
@@ -154,6 +154,60 @@ export function mount(el, opts) {
       ${f('Teaching language', esc((r.languages || []).join(', ')))}${f('Institution type', esc(r.institution_type))}${f('Entrance procedure', esc(r.entrance_exam || 'None published'))}${f('Supplementary exams', esc(r.supplementary_exams))}
       ${f('Admission / student information', link(r.student_info_url))}${f('Curriculum', link(r.curriculum_url))}${f('Source', link(r.source_url))}${f('Last checked', esc(day(r.last_seen)))}</dl></div>`;
     $('fDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const SST = { draft: ['', 'Profile not finished'], submitted: ['', 'Profile saved'], payment_pending: ['warn', 'Report requested · payment to arrange'], paid: ['ok', 'Paid · release the report'], released: ['ok', 'Report released'], closed: ['', 'Closed'] };
+  const DK = { certificate: 'School-leaving certificate', transcript: 'Transcript', national_exam: 'National exam results', degree: 'University degree', degree_transcript: 'University transcript', language_certificate: 'Language certificate', cv: 'CV', passport: 'Passport', other: 'Other' };
+  async function students() {
+    $('atView').innerHTML = `<p class="muted">Students who created a Study in Austria profile in their Client Dashboard. When someone requests the €100 report, arrange the payment with them, then <strong>Mark as paid</strong> and <strong>Release report</strong>.</p>
+      <div class="at-bar"><select id="sSt"><option value="">All statuses</option>${Object.entries(SST).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select><input id="sQ" type="search" placeholder="Search name, email, reference"></div><div id="sList"></div><div id="sDetail"></div>`;
+    const { data, error } = await db().from('bov_at_students').select('*').order('updated_at', { ascending: false }).limit(1000);
+    if (error) { $('sList').innerHTML = `<p class="muted">${/relation|does not exist/.test(error.message) ? 'Run the Study in Austria students SQL first.' : esc(error.message)}</p>`; return; }
+    const all = data || [];
+    const list = () => {
+      const st = $('sSt').value, q = $('sQ').value.trim().toLowerCase();
+      const f = all.filter(x => (!st || x.status === st) && (!q || [x.full_name, x.email, x.reference, x.nationality].join(' ').toLowerCase().includes(q)));
+      $('sList').innerHTML = `<p class="muted">${f.length} of ${all.length} students</p><div class="at-card" style="padding:0;overflow:auto"><table class="at-t"><tr><th>Student</th><th>Certificate</th><th>Wants</th><th>Status</th><th>Updated</th></tr>
+        ${f.map(x => `<tr class="click" data-sid="${x.id}"><td><strong>${esc(x.full_name || x.email || '—')}</strong><br><small>${esc(x.reference)} · ${esc(x.email || '')}</small></td><td>${esc(x.certificate_country || '—')} · ${esc(x.school_years || '?')} yrs${Number(x.uni_years) ? ' · ' + esc(x.uni_years) + ' yr uni' : ''}</td><td>${esc(x.target_level || '—')}${(x.target_fields || []).length ? '<br><small>' + esc(x.target_fields.join(', ')) + '</small>' : ''}</td><td><span class="tag ${SST[x.status][0]}">${esc(SST[x.status][1])}</span></td><td>${esc(day(x.updated_at))}</td></tr>`).join('')}</table></div>`;
+      el.querySelectorAll('tr[data-sid]').forEach(tr => tr.onclick = () => student(all.find(x => x.id === tr.dataset.sid)));
+    };
+    $('sSt').onchange = list; $('sQ').oninput = list; list();
+  }
+  async function student(x) {
+    const box = $('sDetail'); box.innerHTML = '<p class="muted">Loading…</p>';
+    const [{ data: docs }, { data: m, error: me }, { data: note }] = await Promise.all([
+      db().from('bov_at_student_docs').select('*').eq('student_id', x.id).order('created_at'),
+      db().rpc('bov_at_match', { p_student: x.id }),
+      db().from('bov_at_student_staff').select('*').eq('student_id', x.id).maybeSingle()]);
+    const f = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
+    const matches = m || [];
+    const TIER = { direct: ['ok', 'Meets requirements'], conditional: ['warn', 'With conditions'], entrance: ['warn', 'Entrance test / interview'] };
+    box.innerHTML = `<div class="at-card"><h3 style="margin:0">${esc(x.full_name || x.email)} <span class="tag ${SST[x.status][0]}">${esc(SST[x.status][1])}</span></h3>
+      <p class="muted" style="margin:4px 0">${esc(x.reference)} · ${esc(x.email || '')} · ${esc(x.phone || '')} · language ${esc(x.language)}${x.requested_at ? ' · requested ' + esc(day(x.requested_at)) : ''}${x.paid_at ? ' · paid ' + esc(day(x.paid_at)) : ''}${x.released_at ? ' · released ' + esc(day(x.released_at)) : ''}</p>
+      <div class="at-bar">${x.status !== 'paid' && x.status !== 'released' ? '<button type="button" id="sPaid">Mark as paid</button>' : ''}<button type="button" id="sRelease" class="btn ${x.status === 'paid' ? '' : 'alt'}">${x.status === 'released' ? 'Release again (update report)' : 'Release report'}</button></div>
+      <dl>${f('Nationality', x.nationality)}${f('Date of birth', x.date_of_birth)}${f('Certificate', [x.certificate_country, x.certificate_type, x.school_years ? x.school_years + ' years' : '', x.certificate_year].filter(Boolean).join(' · '))}${f('Average grade', x.grade_average)}${f('National exam', x.national_exam)}
+        ${f('University study', Number(x.uni_years) ? x.uni_years + ' year(s) · ' + (x.uni_field || '') : 'None')}${f('Degree', x.degree_level !== 'none' ? x.degree_level + ' · ' + (x.degree_field || '') : '')}${f('German / English', (x.german_level || 'none') + ' / ' + (x.english_level || 'none'))}${f('Language certificates', x.language_certificates)}
+        ${f('Preparation programme OK', x.prep_ok ? 'Yes' : 'No')}${f('Wants', [x.target_level, (x.target_fields || []).join(', ')].filter(Boolean).join(' · '))}${f('Cities', (x.preferred_cities || []).join(', '))}${f('Start', x.start_semester)}${f('Interests', x.interests)}${f('Notes', x.notes)}</dl>
+      <h4 style="margin:14px 0 4px">Documents (${(docs || []).length})</h4>${(docs || []).map(d => `<div style="font-size:14px;margin:4px 0">${esc(DK[d.kind] || d.kind)} · <a href="#" data-doc="${esc(d.storage_path)}">${esc(d.file_name || 'file')} ↗</a></div>`).join('') || '<p class="muted">No documents yet.</p>'}
+      <label style="display:grid;gap:6px;margin-top:12px">Note to the student (shown at the top of the report)<textarea id="sNote" rows="2">${esc(x.report?.note || '')}</textarea></label>
+      <label style="display:grid;gap:6px;margin-top:10px">Private staff notes (payment, contacts…)<textarea id="sStaff" rows="2">${esc(note?.staff_notes || '')}</textarea></label>
+      <div class="at-bar"><button type="button" id="sSaveNote" class="btn alt">Save staff notes</button></div>
+      <h4 style="margin:14px 0 4px">Matching programmes (${matches.length}) — untick any you don't want in the report</h4>
+      ${me ? `<p class="muted">${esc(me.message)}</p>` : ''}
+      <div style="overflow:auto;max-height:480px"><table class="at-t"><tr><th></th><th>Programme</th><th>Institution</th><th>Language</th><th>Result</th><th>Notes</th></tr>
+      ${matches.map(p => `<tr><td><input type="checkbox" class="sInc" value="${p.programme_id}" checked></td><td>${esc(p.title)}${p.student_info_url ? `<br><a href="${esc(p.student_info_url)}" target="_blank" rel="noopener"><small>admission ↗</small></a>` : ''}</td><td>${esc(p.institution)}<br><small>${esc(p.location || '')}</small></td><td>${esc((p.languages || []).join(', '))}</td><td><span class="tag ${TIER[p.tier][0]}">${TIER[p.tier][1]}</span></td><td><small>${(p.notes || []).map(esc).join('<br>')}</small></td></tr>`).join('')}</table></div></div>`;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    box.querySelectorAll('[data-doc]').forEach(a => a.onclick = async e => { e.preventDefault(); const { data, error } = await db().storage.from('study-austria').createSignedUrl(a.dataset.doc, 600); if (error) return alert(error.message); window.open(data.signedUrl, '_blank', 'noopener'); });
+    $('sSaveNote').onclick = async () => { const { error } = await db().from('bov_at_student_staff').upsert({ student_id: x.id, staff_notes: $('sStaff').value.trim() || null, updated_at: new Date().toISOString() }); if (error) return alert(error.message); $('sSaveNote').textContent = 'Saved ✓'; };
+    if ($('sPaid')) $('sPaid').onclick = async () => { if (!confirm('Mark this report as paid?')) return; const { error } = await db().from('bov_at_students').update({ status: 'paid', paid_at: new Date().toISOString() }).eq('id', x.id); if (error) return alert(error.message); students(); };
+    $('sRelease').onclick = async () => {
+      const excl = [...box.querySelectorAll('.sInc')].filter(c => !c.checked).map(c => c.value);
+      const n = matches.length - excl.length;
+      if (!confirm(`Release the report with ${n} programme(s) to ${x.email}? They will get an email.`)) return;
+      const { error } = await db().rpc('bov_at_release_report', { p_student: x.id, p_note: $('sNote').value.trim() || null, p_exclude: excl });
+      if (error) return alert('Not released: ' + error.message);
+      try { await fn({ mode: 'notify_release', student_id: x.id }); } catch (e) { alert('Report released, but the email could not be sent: ' + e.message); }
+      students();
+    };
   }
   function rulesView() {
     $('atView').innerHTML = `<div class="at-card"><h4 style="margin:0 0 6px;color:#102d55">School certificates from Russia, Central Asia and the CIS — Bachelor's admission</h4>

@@ -8,6 +8,9 @@
 //       { mode: "batch", limit?: number }       -> process the next pages of the queue
 //       { mode: "refresh" }                     -> mark everything to be read again (full update)
 //       { mode: "probe", url: string }          -> read one page and show what was found (nothing stored)
+//       { mode: "request_report" }              -> signed-in student: emails Blue Ocean + confirmation (payment to be arranged)
+//       { mode: "notify_release", student_id }  -> staff: emails the student that the report is ready
+// Emails use RESEND_API_KEY, GV_NOTIFY_TO and GV_FROM (shared with the other services).
 // Requires supabase/blue-ocean-study-austria.sql.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -178,6 +181,56 @@ async function getPage(url: string): Promise<string> {
   return await r.text();
 }
 
+// ---------- student emails ----------
+const SITE = "https://blueoceanventures.co";
+const escH = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+async function sendEmail(to: string, subject: string, html: string, replyTo?: string) {
+  const key = Deno.env.get("RESEND_API_KEY");
+  if (!key) return { ok: false, error: "RESEND_API_KEY not set" };
+  const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: Deno.env.get("GV_FROM") || "Blue Ocean Ventures <noreply@blueoceanventures.co>", to: [to], subject, html, ...(replyTo ? { reply_to: replyTo } : {}) }) });
+  return r.ok ? { ok: true } : { ok: false, error: "Resend " + r.status };
+}
+const MAIL: Record<string, Record<string, string>> = {
+  en: { req_s: "Your Study in Austria report request", req_1: "Thank you. We have received your request for your personal admission report (€100).", req_2: "We will contact you shortly by email with the payment details. As soon as the payment is received, your report will be prepared and released in your Client Dashboard.",
+        rel_s: "Your Study in Austria report is ready", rel_1: "Your personal admission report is ready.", rel_2: "Open it in your Client Dashboard:", btn: "Open my report", regards: "Kind regards" },
+  ru: { req_s: "Ваш запрос отчёта «Учёба в Австрии»", req_1: "Спасибо. Мы получили ваш запрос персонального отчёта о поступлении (100 €).", req_2: "В ближайшее время мы свяжемся с вами по электронной почте и сообщим реквизиты для оплаты. Как только оплата поступит, ваш отчёт будет подготовлен и появится в вашем личном кабинете.",
+        rel_s: "Ваш отчёт «Учёба в Австрии» готов", rel_1: "Ваш персональный отчёт о поступлении готов.", rel_2: "Откройте его в личном кабинете:", btn: "Открыть отчёт", regards: "С уважением" },
+  de: { req_s: "Ihre Anfrage: Bericht „Studieren in Österreich“", req_1: "Vielen Dank. Wir haben Ihre Anfrage für Ihren persönlichen Zulassungsbericht (100 €) erhalten.", req_2: "Wir melden uns in Kürze per E-Mail mit den Zahlungsdetails. Sobald die Zahlung eingegangen ist, wird Ihr Bericht erstellt und in Ihrem Kundenbereich freigegeben.",
+        rel_s: "Ihr Bericht „Studieren in Österreich“ ist fertig", rel_1: "Ihr persönlicher Zulassungsbericht ist fertig.", rel_2: "Öffnen Sie ihn in Ihrem Kundenbereich:", btn: "Bericht öffnen", regards: "Mit freundlichen Grüßen" },
+};
+const wrap = (b: string) => `<div style="font:15px Arial,sans-serif;color:#26364a">${b}</div>`;
+const button = (href: string, t: string) => `<p><a href="${href}" style="display:inline-block;background:#1767c9;color:#fff;padding:11px 18px;border-radius:5px;text-decoration:none;font-weight:700">${escH(t)}</a></p>`;
+async function requestReport(db: any, req: Request, anon: string, respond: (d: unknown, s?: number) => Response) {
+  const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") || "")?.[1]?.trim();
+  if (!token || token === anon) return respond({ error: "Please sign in again." }, 401);
+  const { data: u } = await db.auth.getUser(token);
+  if (!u?.user) return respond({ error: "Please sign in again." }, 401);
+  const { data: s } = await db.from("bov_at_students").select("*").eq("user_id", u.user.id).maybeSingle();
+  if (!s) return respond({ error: "Complete your profile first." }, 400);
+  if (["paid", "released", "closed"].includes(s.status)) return respond({ ok: true, status: s.status });
+  await db.from("bov_at_students").update({ status: "payment_pending", requested_at: new Date().toISOString() }).eq("id", s.id);
+  const notify = Deno.env.get("GV_NOTIFY_TO") || "info@blueoceanventures.co";
+  const { count } = await db.from("bov_at_student_docs").select("id", { count: "exact", head: true }).eq("student_id", s.id);
+  await sendEmail(notify, `Study in Austria report requested — ${s.reference} — ${s.full_name || u.user.email}`,
+    wrap(`<p><strong>${escH(s.full_name || "")}</strong> (${escH(u.user.email)}) requested the €100 admission report.</p>
+      <p>Certificate country: ${escH(s.certificate_country || "—")} · Target: ${escH(s.target_level || "—")} · Documents uploaded: ${count || 0}</p>
+      <p>Payment to be arranged with the student. Then in the Knowledge Hub › Study in Austria › Students: Mark as paid → Release report.<br>${SITE}/knowledge-hub.html#hub-austria</p>`), u.user.email).catch(() => {});
+  const t = MAIL[s.language] || MAIL.en;
+  await sendEmail(u.user.email, `${t.req_s} — ${s.reference}`, wrap(`<p>${t.req_1}</p><p>${t.req_2}</p><p>${t.regards},<br>Blue Ocean Ventures</p>`), notify).catch(() => {});
+  return respond({ ok: true, status: "payment_pending" });
+}
+async function notifyRelease(db: any, id: string, respond: (d: unknown, s?: number) => Response) {
+  const { data: s } = await db.from("bov_at_students").select("id,reference,language,user_id,email,status").eq("id", id).maybeSingle();
+  if (!s) return respond({ error: "Student not found" }, 404);
+  let email = s.email;
+  if (!email) { const { data } = await db.auth.admin.getUserById(s.user_id); email = data?.user?.email; }
+  if (!email) return respond({ error: "No email for this student" }, 400);
+  const t = MAIL[s.language] || MAIL.en;
+  const r = await sendEmail(email, `${t.rel_s} — ${s.reference}`, wrap(`<p>${t.rel_1}</p><p>${t.rel_2}</p>${button(SITE + "/client-portal.html#study", t.btn)}<p>${t.regards},<br>Blue Ocean Ventures</p>`), Deno.env.get("GV_NOTIFY_TO") || "info@blueoceanventures.co");
+  return respond(r.ok ? { ok: true } : { ok: false, error: r.error }, r.ok ? 200 : 502);
+}
+
 async function staffUser(url: string, anon: string, req: Request) {
   const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") || "")?.[1]?.trim();
   if (!token || token === anon) return null;
@@ -195,9 +248,11 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return respond({ error: "Method not allowed" }, 405);
   const url = Deno.env.get("SUPABASE_URL")!, anon = Deno.env.get("SUPABASE_ANON_KEY")!, service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   if (!url || !anon || !service) return respond({ error: "Server configuration incomplete" }, 503);
-  if (!await staffUser(url, anon, req)) return respond({ error: "Staff Knowledge Hub access required" }, 403);
   const db = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
   const b = await req.json().catch(() => ({}));
+  if (b.mode === "request_report") return await requestReport(db, req, anon, respond);
+  if (!await staffUser(url, anon, req)) return respond({ error: "Staff Knowledge Hub access required" }, 403);
+  if (b.mode === "notify_release") return await notifyRelease(db, String(b.student_id || ""), respond);
 
   const count = async (table: string, filter?: [string, string]) => {
     let q = db.from(table).select("*", { count: "exact", head: true });
