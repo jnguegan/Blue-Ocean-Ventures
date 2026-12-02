@@ -108,17 +108,44 @@ create policy bov_at_storage_own_select on storage.objects for select to authent
 drop policy if exists bov_at_storage_own_delete on storage.objects;
 create policy bov_at_storage_own_delete on storage.objects for delete to authenticated using (bucket_id = 'study-austria' and (storage.foldername(name))[1] = auth.uid()::text);
 
+-- ---------- grades (entered by the student from the transcript, checked by staff) ----------
+alter table public.bov_at_students add column if not exists grades jsonb not null default '{}'::jsonb;   -- {"math":5,"physics":4,…}; missing = not studied
+alter table public.bov_at_students add column if not exists grade_scale int not null default 5;          -- 5, 10, 12 or 100
+alter table public.bov_at_students add column if not exists grades_verified boolean not null default false;
+
 -- ---------- matching ----------
 create or replace function public.bov_at_lang_rank(l text) returns int language sql immutable as $$
   select case l when 'A1' then 1 when 'A2' then 2 when 'B1' then 3 when 'B2' then 4 when 'C1' then 5 when 'C2' then 6 else 0 end $$;
 
--- Programmes whose published requirements the student meets, with notes. Staff: any student; students: their own.
+drop function if exists public.bov_at_field_subjects(text);
+-- Subjects a programme field expects in the final school years; "a|b" = either subject.
+create or replace function public.bov_at_field_subjects(f text) returns text[] language sql immutable as $$
+  select case f
+    when 'Engineering Sciences' then array['math', 'physics|informatics']
+    when 'Natural Sciences' then array['math', 'physics|chemistry|biology']
+    when 'Medicine/Healthcare' then array['biology', 'chemistry']
+    when 'Social and Economic Sciences' then array['math', 'native_language|foreign_language']
+    when 'Law' then array['native_language', 'history']
+    when 'Humanities' then array['native_language|foreign_language', 'history|geography']
+    when 'Theological Studies' then array['native_language|history']
+    else array[]::text[] end $$;
+-- Groups the student has not studied (no grade entered), named by their first subject.
+create or replace function public.bov_at_missing(g jsonb, f text) returns text[] language sql immutable as $$
+  select coalesce(array_agg(split_part(grp, '|', 1)), '{}') from unnest(public.bov_at_field_subjects(f)) grp
+  where not exists (select 1 from unnest(string_to_array(grp, '|')) t where coalesce(g->>t, '') ~ '^[0-9]+(\.[0-9]+)?$' and (g->>t)::numeric > 0) $$;
+-- Key subjects studied with a grade below 70 % of the scale.
+create or replace function public.bov_at_weak(g jsonb, f text, sc numeric) returns text[] language sql immutable as $$
+  select coalesce(array_agg(t || ' ' || (g->>t) || '/' || sc), '{}') from unnest(public.bov_at_field_subjects(f)) grp, unnest(string_to_array(grp, '|')) t
+  where coalesce(g->>t, '') ~ '^[0-9]+(\.[0-9]+)?$' and (g->>t)::numeric > 0 and (g->>t)::numeric / sc < 0.7 $$;
+
+drop function if exists public.bov_at_match(uuid);
+-- Programmes for a student with a result per programme. Staff: any student; students: their own.
 create or replace function public.bov_at_match(p_student uuid)
 returns table(programme_id uuid, title text, programme text, level text, degree text, field_group text, institution text, institution_type text,
               location text, languages text[], language_group text, entrance_exam text, student_info_url text, curriculum_url text,
               tier text, notes text[])
 language plpgsql stable security definer set search_path = public as $$
-declare s public.bov_at_students; r public.bov_at_country_rules; de int; en int; cis boolean; supp int;
+declare s public.bov_at_students; r public.bov_at_country_rules; de int; en int; cis boolean; base int; sc numeric; avg_pct numeric;
 begin
   select * into s from public.bov_at_students where id = p_student;
   if s.id is null then return; end if;
@@ -126,69 +153,80 @@ begin
   select * into r from public.bov_at_country_rules where country_code = upper(coalesce(s.certificate_country,''));
   de := public.bov_at_lang_rank(s.german_level); en := public.bov_at_lang_rank(s.english_level);
   cis := r.country_code is not null;
-  supp := case when s.uni_years >= coalesce(r.study_years_waiver, 1) then 0
+  base := case when s.target_level <> 'bachelor' then 0
+               when s.uni_years >= coalesce(r.study_years_waiver, 1) then 0
                when coalesce(s.school_years, 11) <= 10 then coalesce(r.supplementary_exams_10y, 4)
-               else coalesce(r.supplementary_exams_11y, 2) end;
+               else coalesce(r.supplementary_exams_11y, case when cis then 2 else 0 end) end;
+  sc := greatest(coalesce(s.grade_scale, 5), 1);
+  select avg((v)::numeric / sc) into avg_pct from jsonb_each_text(s.grades) g(k, v) where v ~ '^[0-9]+(\.[0-9]+)?$' and (v)::numeric > 0;
   return query
   with p as (
     select a.* from public.bov_at_programmes a
     where a.active
       and (case s.target_level when 'bachelor' then a.level in ('bachelor','diploma') when 'master' then a.level = 'master' when 'phd' then a.level = 'phd' else false end)
       and (cardinality(s.target_fields) = 0 or a.field_group = any(s.target_fields))
-      and (cardinality(s.preferred_cities) = 0 or a.location = any(s.preferred_cities))
-      -- qualification for the level
       and (case s.target_level when 'master' then s.degree_level in ('bachelor','master','doctorate') when 'phd' then s.degree_level in ('master','doctorate') else true end)
-      -- language: English-taught needs B2; German-taught needs C1, or A2+ with the preparation programme
-      and (case a.language_group
-             when 'english' then en >= 4
-             when 'mixed' then en >= 4 or de >= 5 or s.prep_ok
-             when 'german' then de >= 5 or s.prep_ok
-             else false end)
-      -- human medicine and dentistry: places for non-EU applicants are almost all reserved; leave out
-      and not (a.programme ~* '^(human|zahn)medizin$')
+      and (case a.language_group when 'english' then en >= 4 when 'mixed' then en >= 4 or de >= 5 or s.prep_ok when 'german' then de >= 5 or s.prep_ok else false end)
+      and not (coalesce(a.programme, a.title) ~* '(^|\s)(human|zahn)medizin$')
+  ), q as (
+    select p.*,
+      case when s.target_level = 'bachelor' then public.bov_at_missing(s.grades, p.field_group) else '{}'::text[] end as missing,
+      case when s.target_level = 'bachelor' then public.bov_at_weak(s.grades, p.field_group, sc) else '{}'::text[] end as weak
+    from p
   )
-  select p.id, p.title, p.programme, p.level, p.degree, p.field_group, p.institution, p.institution_type, p.location, p.languages, p.language_group,
-         p.entrance_exam, p.student_info_url, p.curriculum_url,
-         case when p.entrance_exam is null and (p.language_group = 'english' or (p.language_group = 'mixed' and en >= 4) or de >= 5)
-                   and (s.target_level <> 'bachelor' or (cis and supp = 0)) then 'direct'
-              when p.entrance_exam is null then 'conditional' else 'entrance' end,
+  select q.id, q.title, q.programme, q.level, q.degree, q.field_group, q.institution, q.institution_type, q.location, q.languages, q.language_group,
+         q.entrance_exam, q.student_info_url, q.curriculum_url,
+         case
+           when base + cardinality(q.missing) > 4 then 'not_possible'
+           when q.entrance_exam is not null and (cardinality(q.weak) > 0 or coalesce(avg_pct, 1) < 0.7) then 'unlikely'
+           when q.entrance_exam is null and base = 0 and cardinality(q.missing) = 0 and cardinality(q.weak) = 0
+                and (s.target_level <> 'bachelor' or cis)
+                and (q.language_group = 'english' or (q.language_group = 'mixed' and en >= 4) or de >= 5) then 'strong'
+           else 'conditional' end,
          array_remove(array[
-           case when s.target_level = 'bachelor' and cis and supp > 0 then supp || ' supplementary exam(s) before full admission (University Preparation Programme)' end,
-           case when s.target_level = 'bachelor' and not cis then 'The university checks your school-leaving certificate individually (possible supplementary exams)' end,
-           case when p.language_group in ('german','mixed') and de < 2 and not (p.language_group = 'mixed' and en >= 4) then 'First reach German level A2 (language course) to join the University Preparation Programme' end,
-           case when p.language_group in ('german','mixed') and de < 5 and not (p.language_group = 'mixed' and en >= 4) then 'German exam (EPD) in the University Preparation Programme, up to 4 semesters' end,
-           case when p.entrance_exam is not null then p.entrance_exam end,
+           case when base > 0 then base || ' supplementary exam(s) required for certificates from your country (University Preparation Programme)' end,
+           case when cardinality(q.missing) > 0 then 'Subject not in your certificate: ' || array_to_string(q.missing, ', ') || ' → +' || cardinality(q.missing) || ' supplementary exam(s)' end,
+           case when base + cardinality(q.missing) > 4 then 'More than 4 supplementary exams would be needed — not possible under Austrian law' end,
+           case when s.target_level = 'bachelor' and not cis then 'The university checks your school-leaving certificate individually' end,
+           case when q.language_group in ('german','mixed') and de < 2 and not (q.language_group = 'mixed' and en >= 4) then 'First reach German level A2 (language course) to join the University Preparation Programme' end,
+           case when q.language_group in ('german','mixed') and de < 5 and not (q.language_group = 'mixed' and en >= 4) then 'German exam (EPD) in the University Preparation Programme, up to 4 semesters' end,
+           case when cardinality(q.weak) > 0 then 'Weak grade in a key subject: ' || array_to_string(q.weak, ', ') end,
+           case when q.entrance_exam is not null then q.entrance_exam end,
            case when s.target_level in ('master','phd') then 'The university checks that your previous degree is in a relevant field' end
          ], null)
-  from p
-  order by 15, p.field_group, p.title;
+  from q
+  order by case when q.location = any(s.preferred_cities) then 0 else 1 end, q.field_group, q.title;
 end $$;
 revoke all on function public.bov_at_match(uuid) from public, anon;
 grant execute on function public.bov_at_match(uuid) to authenticated;
 
--- Free preview for the student: counts only, never names or links.
+-- Free preview: only after the certificate (and transcript) are uploaded and grades entered. Counts only.
 create or replace function public.bov_at_my_preview() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
-declare sid uuid; out jsonb;
+declare st public.bov_at_students; out jsonb;
 begin
-  select id into sid from public.bov_at_students where user_id = auth.uid();
-  if sid is null then return jsonb_build_object('total', 0); end if;
+  select * into st from public.bov_at_students where user_id = auth.uid();
+  if st.id is null then return jsonb_build_object('needs', 'profile'); end if;
+  if not exists (select 1 from public.bov_at_student_docs d where d.student_id = st.id and d.kind in ('certificate','degree')) then return jsonb_build_object('needs', 'certificate'); end if;
+  if st.target_level = 'bachelor' and not exists (select 1 from public.bov_at_student_docs d where d.student_id = st.id and d.kind = 'transcript') then return jsonb_build_object('needs', 'transcript'); end if;
+  if st.target_level = 'bachelor' and (select count(*) from jsonb_each(st.grades)) < 3 then return jsonb_build_object('needs', 'grades'); end if;
+  with m as (select * from public.bov_at_match(st.id))
   select jsonb_build_object(
-    'total', count(*),
-    'institutions', count(distinct institution),
-    'direct', count(*) filter (where tier = 'direct'),
+    'total', count(*) filter (where tier <> 'not_possible'),
+    'institutions', count(distinct institution) filter (where tier <> 'not_possible'),
+    'strong', count(*) filter (where tier = 'strong'),
     'conditional', count(*) filter (where tier = 'conditional'),
-    'entrance', count(*) filter (where tier = 'entrance'),
-    'english', count(*) filter (where language_group in ('english','mixed')),
-    'by_field', coalesce((select jsonb_object_agg(f, n) from (select field_group f, count(*) n from public.bov_at_match(sid) group by 1) x), '{}'::jsonb),
-    'by_city', coalesce((select jsonb_object_agg(c, n) from (select location c, count(*) n from public.bov_at_match(sid) group by 1) y), '{}'::jsonb))
-  into out from public.bov_at_match(sid);
+    'unlikely', count(*) filter (where tier = 'unlikely'),
+    'not_possible', count(*) filter (where tier = 'not_possible'),
+    'by_field', coalesce((select jsonb_object_agg(f, n) from (select field_group f, count(*) n from m where tier <> 'not_possible' group by 1) x), '{}'::jsonb),
+    'by_city', coalesce((select jsonb_object_agg(c, n) from (select location c, count(*) n from m where tier <> 'not_possible' group by 1) y), '{}'::jsonb))
+  into out from m;
   return out;
 end $$;
 revoke all on function public.bov_at_my_preview() from public, anon;
 grant execute on function public.bov_at_my_preview() to authenticated;
 
--- Staff: freeze the matches into the student's report and release it.
+-- Staff: freeze the matches into the student's report and release it (programmes that are not possible are left out).
 create or replace function public.bov_at_release_report(p_student uuid, p_note text default null, p_exclude uuid[] default '{}') returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare s public.bov_at_students; r public.bov_at_country_rules; rep jsonb;
@@ -202,8 +240,9 @@ begin
     'country_rule', case when r.country_code is null then null else jsonb_build_object('country', r.country, 'certificate', r.certificate_names, 'national_exam', r.entrance_test, 'legalisation', r.legalisation, 'summary', r.rule_summary) end,
     'programmes', coalesce(jsonb_agg(jsonb_build_object('title', m.title, 'programme', m.programme, 'level', m.level, 'degree', m.degree, 'field', m.field_group,
         'institution', m.institution, 'institution_type', m.institution_type, 'location', m.location, 'languages', m.languages, 'entrance', m.entrance_exam,
-        'apply_url', m.student_info_url, 'curriculum_url', m.curriculum_url, 'tier', m.tier, 'notes', m.notes) order by m.tier, m.field_group, m.title), '[]'::jsonb))
-  into rep from public.bov_at_match(p_student) m where not (m.programme_id = any(p_exclude));
+        'apply_url', m.student_info_url, 'curriculum_url', m.curriculum_url, 'tier', m.tier, 'notes', m.notes)
+        order by case m.tier when 'strong' then 1 when 'conditional' then 2 else 3 end, m.field_group, m.title), '[]'::jsonb))
+  into rep from public.bov_at_match(p_student) m where m.tier <> 'not_possible' and not (m.programme_id = any(p_exclude));
   update public.bov_at_students set report = rep, status = 'released', released_at = now(), paid_at = coalesce(paid_at, now()) where id = p_student;
   return jsonb_build_object('programmes', jsonb_array_length(rep->'programmes'));
 end $$;
