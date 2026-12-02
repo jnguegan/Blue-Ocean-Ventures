@@ -155,6 +155,7 @@ begin
   cis := r.country_code is not null;
   base := case when s.target_level <> 'bachelor' then 0
                when s.uni_years >= coalesce(r.study_years_waiver, 1) then 0
+               when coalesce(s.school_years, 11) >= 12 then 0
                when coalesce(s.school_years, 11) <= 10 then coalesce(r.supplementary_exams_10y, 4)
                else coalesce(r.supplementary_exams_11y, case when cis then 2 else 0 end) end;
   sc := greatest(coalesce(s.grade_scale, 5), 1);
