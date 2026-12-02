@@ -131,16 +131,16 @@ async function start(){
  $('signout').onclick=async e=>{e.preventDefault();await db.auth.signOut();location.href='/'};
  try{const {data}=await db.from('bov_account_profiles').select('full_name,organisation').eq('user_id',user.id).maybeSingle();profile=data||null}catch(e){}
  $('app').innerHTML=`<h1>Client Dashboard</h1><p class="lead">Submit your project, upload your documents and follow its progress. Our team replies to your messages here.</p>
- <div class="tabs" role="tablist"><button role="tab" id="tabProjects" type="button">My projects</button><button role="tab" id="tabMessages" type="button">Messages<span id="unreadBadge"></span></button><button role="tab" id="tabUae" type="button">UAE services<span id="uaeBadge"></span></button></div>
+ <div class="tabs" role="tablist"><button role="tab" id="tabProjects" type="button">My projects</button><button role="tab" id="tabMessages" type="button">Messages<span id="unreadBadge"></span></button><button role="tab" id="tabUae" type="button">UAE services<span id="uaeBadge"></span></button><button role="tab" id="tabStudy" type="button">Study in Austria</button></div>
  <div id="view"></div>`;
- $('tabProjects').onclick=()=>show('projects');$('tabMessages').onclick=()=>show('messages');$('tabUae').onclick=()=>show('uae');
+ $('tabProjects').onclick=()=>show('projects');$('tabMessages').onclick=()=>show('messages');$('tabUae').onclick=()=>show('uae');$('tabStudy').onclick=()=>show('study');
  await Promise.all([loadSubs(),loadProjects(),loadConvs(true),loadUae()]);
- if(location.hash==='#new')newProject();else show(location.hash==='#messages'?'messages':location.hash==='#uae'||(!subs.length&&!projects.length&&uae.length)?'uae':'projects');
+ if(location.hash==='#new')newProject();else show(location.hash==='#messages'?'messages':location.hash==='#study'?'study':location.hash==='#uae'||(!subs.length&&!projects.length&&uae.length)?'uae':'projects');
  listen();
  setInterval(()=>{loadConvs(true);if(tab==='messages'&&current)loadMessages(true)},30000);
 }
-function show(t){tab=t;$('tabProjects').setAttribute('aria-selected',String(t==='projects'));$('tabMessages').setAttribute('aria-selected',String(t==='messages'));$('tabUae').setAttribute('aria-selected',String(t==='uae'));
- if(t==='projects')renderProjects();else if(t==='uae')renderUae();else renderMessages()}
+function show(t){tab=t;$('tabProjects').setAttribute('aria-selected',String(t==='projects'));$('tabMessages').setAttribute('aria-selected',String(t==='messages'));$('tabUae').setAttribute('aria-selected',String(t==='uae'));$('tabStudy').setAttribute('aria-selected',String(t==='study'));
+ if(t==='projects')renderProjects();else if(t==='uae')renderUae();else if(t==='study')import('/assets/study-austria-student.js').then(m=>m.mount($('view'),{db,user})).catch(e=>{$('view').textContent='Could not load: '+e.message});else renderMessages()}
 
 // ---------------- UAE services ----------------
 const UAE_FN='https://tzpbdfbedwmawmpygwpx.supabase.co/functions/v1/bov-uae-services';
