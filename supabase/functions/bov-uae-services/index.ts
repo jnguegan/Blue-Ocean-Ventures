@@ -10,7 +10,9 @@
 // POST JSON {action:"request_docs", id, items:[{label,note}]} staff   → checklist in the client's dashboard + email
 // POST JSON {action:"review_doc", doc_id, decision, note}     staff   → accept / ask again (client emailed when asked again)
 // POST JSON {action:"doc_link", doc_id}                       staff   → 10-minute link to a document
-// POST multipart {action:"upload", doc_id, file}              client  → upload a requested document (own requests only)
+// POST multipart {action:"upload", doc_id, file}              client  → upload a requested document; it waits as "ready" until sent
+// POST JSON {action:"send", id}                               client  → send all "ready" documents of a request (one staff email)
+// POST JSON {action:"remove", doc_id}                         client  → remove a "ready" file that has not been sent
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const BUCKET = "uae-services";
@@ -213,18 +215,48 @@ Deno.serve(async (req: Request) => {
       const up = await db.storage.from(BUCKET).upload(path, file, { contentType: file.type, upsert: true });
       if (up.error) { console.error("upload", up.error.message); return respond({ error: "Upload failed. Please try again." }, 500); }
       if (doc.storage_path) await db.storage.from(BUCKET).remove([doc.storage_path]).catch(() => {});
-      await db.from("bov_uae_documents").update({ status: "uploaded", storage_path: path, file_name: file.name.slice(0, 160), uploaded_at: new Date().toISOString(), review_note: null }).eq("id", doc.id);
-      await db.from("bov_uae_events").insert({ request_id: r.id, actor: user.id, kind: "document", detail: `Client uploaded: ${doc.label}` });
-      const { data: rest } = await db.from("bov_uae_documents").select("status").eq("request_id", r.id);
-      const outstanding = (rest || []).filter((x: any) => x.status === "requested" || x.status === "rejected").length;
-      if (!outstanding && r.status === "documents_requested") await db.from("bov_uae_requests").update({ status: "documents_received" }).eq("id", r.id);
-      await sendEmail(notify, `Document uploaded — ${r.reference} (${r.full_name})`,
-        wrapHtml(`<p><strong>${esc(r.full_name)}</strong> uploaded <strong>${esc(doc.label)}</strong> for ${esc(r.reference)}.</p><p>${outstanding ? outstanding + " document(s) still outstanding." : "All requested documents are now in."}</p><p>Review it in the Knowledge Hub › UAE Services: ${SITE}/knowledge-hub.html</p>`)).catch(() => {});
-      return respond({ ok: true, outstanding });
+      await db.from("bov_uae_documents").update({ status: "ready", storage_path: path, file_name: file.name.slice(0, 160), uploaded_at: null }).eq("id", doc.id);
+      return respond({ ok: true });
     }
 
     if (!ctype.includes("application/json")) return respond({ error: "Unsupported request" }, 415);
     const b = await req.json().catch(() => ({}));
+
+    // ---------- client: send or remove prepared documents ----------
+    if (b.action === "send" || b.action === "remove") {
+      const user = await signedInUser(db, req, anon);
+      if (!user) return respond({ error: "Please sign in again." }, 401);
+      if (b.action === "remove") {
+        if (!uuid.test(String(b.doc_id || ""))) return respond({ error: "Unknown document" }, 400);
+        const { data: doc } = await db.from("bov_uae_documents").select("*").eq("id", b.doc_id).maybeSingle();
+        const { data: r } = doc ? await db.from("bov_uae_requests").select("*").eq("id", doc.request_id).maybeSingle() : { data: null };
+        if (!doc || !r || !owns(user, r)) return respond({ error: "This document is not part of your requests." }, 403);
+        if (doc.status !== "ready") return respond({ error: "Only documents that have not been sent can be removed." }, 409);
+        if (doc.storage_path) await db.storage.from(BUCKET).remove([doc.storage_path]).catch(() => {});
+        await db.from("bov_uae_documents").update({ status: doc.review_note ? "rejected" : "requested", storage_path: null, file_name: null }).eq("id", doc.id);
+        return respond({ ok: true });
+      }
+      if (!uuid.test(String(b.id || ""))) return respond({ error: "Unknown request" }, 400);
+      const { data: r } = await db.from("bov_uae_requests").select("*").eq("id", b.id).maybeSingle();
+      if (!r || !owns(user, r)) return respond({ error: "This request is not yours." }, 403);
+      const { data: docs } = await db.from("bov_uae_documents").select("*").eq("request_id", r.id).order("created_at");
+      const ready = (docs || []).filter((d: any) => d.status === "ready");
+      if (!ready.length) return respond({ error: "There is nothing to send yet. Upload a document first." }, 400);
+      const now = new Date().toISOString();
+      await db.from("bov_uae_documents").update({ status: "uploaded", uploaded_at: now }).in("id", ready.map((d: any) => d.id));
+      ready.forEach((d: any) => d.status = "uploaded");
+      const missing = (docs || []).filter((d: any) => d.status === "requested" || d.status === "rejected");
+      const received = (docs || []).filter((d: any) => d.status === "uploaded" || d.status === "accepted");
+      if (!missing.length && r.status === "documents_requested") await db.from("bov_uae_requests").update({ status: "documents_received" }).eq("id", r.id);
+      await db.from("bov_uae_events").insert({ request_id: r.id, actor: user.id, kind: "documents_sent", detail: `Client sent: ${ready.map((d: any) => d.label).join(", ")}` });
+      await sendEmail(notify, `${missing.length ? "Documents received" : "All documents received"} — ${r.reference} (${r.full_name})`,
+        wrapHtml(`<p><strong>${esc(r.full_name)}</strong> sent ${ready.length} document(s) for ${esc(r.reference)}.</p>
+         <p><strong>Just sent:</strong></p><ul>${ready.map((d: any) => `<li>${esc(d.label)}</li>`).join("")}</ul>
+         <p><strong>Received in total:</strong> ${received.length} of ${(docs || []).length}</p>
+         ${missing.length ? `<p><strong>Still missing:</strong></p><ul>${missing.map((d: any) => `<li>${esc(d.label)}</li>`).join("")}</ul>` : "<p>Every requested document is now in.</p>"}
+         <p>Review them in the Knowledge Hub › UAE Services: ${SITE}/knowledge-hub.html</p>`), r.email).catch(() => {});
+      return respond({ ok: true, sent: ready.length, missing: missing.length });
+    }
 
     // ---------- public request ----------
     if (b.action === "submit") {
