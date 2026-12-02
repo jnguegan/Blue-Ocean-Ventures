@@ -26,7 +26,7 @@ export function mount(el, opts) {
   const db = () => { let c = null; try { c = opts.db(); } catch {} if (!c) throw Error('Connecting…'); return c; };
   if (!document.getElementById('gvStyle')) { const s = document.createElement('style'); s.id = 'gvStyle'; s.textContent = CSS; document.head.appendChild(s); }
   el.innerHTML = `<div id="gvRoot">
-   <p class="muted">Applications from <a href="/golden-visa.html" target="_blank" rel="noopener">blueoceanventures.co/golden-visa</a>. Strong candidates are referred to the partner automatically; others wait for your decision.</p>
+   <p class="muted">Applications from <a href="/golden-visa.html" target="_blank" rel="noopener">blueoceanventures.co/golden-visa</a>. Every application comes to you first. Nothing is sent to the partner until you open it and click <strong>Send to partner</strong>.</p>
    <div class="gv-bar"><select id="gvStatus"><option value="">All statuses</option>${STATUS.map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
     <select id="gvRes"><option value="">All eligibility results</option><option value="strong">Strong candidate</option><option value="review">Needs review</option><option value="unlikely">Unlikely for now</option></select>
     <input id="gvQ" type="search" placeholder="Search name, club, reference">
