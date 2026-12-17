@@ -39,15 +39,16 @@ const hubSections=[
  {key:'ecosoc',label:'ECOSOC Eligibility Check',icon:'✓',ids:['ecosocScreen']},
  {key:'funding',label:'Funding Intelligence',icon:'▥',ids:['phase6']},
  {key:'library',label:'Research Library',icon:'▦',ids:['hubLibraryBrowse','hubLibrarySearch','detailPanel']},
- {key:'goldenvisa',label:'Golden Visa (UAE)',icon:'★',ids:['gvPanel']},
- {key:'uae',label:'UAE Services',icon:'◆',ids:['uaePanel']},
+ {key:'goldenvisa',label:'Golden Visa (UAE)',icon:'★',ids:['gvPanel'],private:true},
+ {key:'uae',label:'UAE Services',icon:'◆',ids:['uaePanel'],private:true},
  {key:'austria',label:'Study in Austria',icon:'◈',ids:['atPanel']},
  {key:'requirements',label:'Call Requirements',icon:'⌕',ids:['callReqPanel']},
  {key:'patterns',label:'EU Funding Patterns',icon:'◔',ids:['euPatternsPanel']},
  {key:'migration',label:'Investment Migration',icon:'✈',ids:['imPatternsPanel']}
 ];
+let uaeOK=false;   // Golden Visa (UAE) and UAE Services: Jean-Paul's own accounts only (bov_uae_access)
 function hubNavigate(key,updateHash=true){
- const chosen=hubSections.find(s=>s.key===key)||hubSections[0];
+ const chosen=hubSections.find(s=>s.key===key&&(!s.private||uaeOK))||hubSections[0];
  for(const section of hubSections)for(const id of section.ids){
   const node=$(id);if(node)node.classList.toggle('hub-workspace-hidden',section.key!==chosen.key);
  }
@@ -73,7 +74,7 @@ function hubInit(){
  const nav=$('hubNav');
  for(const section of hubSections){
   const button=document.createElement('button');button.type='button';button.className='hub-nav-button';button.dataset.section=section.key;
-  button.textContent=section.icon+'  '+section.label;button.onclick=()=>hubNavigate(section.key);nav.append(button);
+  button.textContent=section.icon+'  '+section.label;button.onclick=()=>hubNavigate(section.key);if(section.private)button.hidden=true;nav.append(button);
  }
  $('hubMobileToggle').onclick=()=>{
   const closed=$('hubSidebar').classList.toggle('mobile-closed');
@@ -92,7 +93,7 @@ function el(tag,txt,cls){let e=document.createElement(tag);e.textContent=safe(tx
 function render(){const q=$('query').value.toLowerCase().trim(),cat=$('category').value,sdg=Number($('sdg').value);let matches=records.filter(r=>(!cat||r.category===cat)&&(!sdg||(r.sdgs||[]).includes(sdg))&&(!q||[r.title,r.summary,r.country,r.source_reference,...(r.sectors||[])].join(' ').toLowerCase().includes(q)));$('count').textContent=matches.length+' matching reference records';$('results').replaceChildren();for(const r of matches){const d=el('div','','item'),b=el('button',r.title);b.onclick=()=>detail(r);d.append(b,el('div',[categories[r.category]||r.category,r.country,r.verification].filter(Boolean).join(' · '),'muted'),el('p',r.summary||'No summary yet.'));$('results').append(d)}}
 function detail(r){show('detailPanel',true);const d=$('detail');d.replaceChildren();d.append(el('h3',r.title),el('p',r.summary||''),el('p','Category: '+(categories[r.category]||r.category)),el('p','Verification: '+r.verification+(r.verified_at?' · '+r.verified_at:'')),el('p','Country: '+(r.country||'Not specified')),el('p','SDGs: '+(r.sdgs||[]).join(', ')),el('p','Source reference: '+(r.source_reference||'Not provided')));if(r.source_url&&/^https:\/\//i.test(r.source_url)){const a=el('a','Open original source');a.href=r.source_url;a.target='_blank';a.rel='noopener noreferrer';d.append(a)}d.append(el('h4','Additional details'),el('pre',JSON.stringify(r.details||{},null,2)));$('detailPanel').scrollIntoView({behavior:'smooth'})}
 async function load(){const {data,error}=await db.from('bov_hub_records').select('*').order('title').limit(1000);if(error){$('count').textContent='Unable to load: '+error.message;return}records=data||[];render()}
-async function session(){const {data:{user}}=await db.auth.getUser();if(!user){show('login',true);show('app',false);return}const {data,error}=await db.from('bov_hub_staff').select('role,active').eq('user_id',user.id).maybeSingle();if(error||!data?.active){show('login',false);show('app',false);show('setup',true);$('notice').textContent='This account is not authorised for the Knowledge Hub.';return}show('setup',false);show('login',false);show('app',true);$('who').textContent=user.email+' · '+data.role;phase6Role=data.role;$('p6save').disabled=!['admin','executive_leadership'].includes(data.role);await load();await phase6Load();await aLoadOpportunities();await docLoad();await aLoadProjects();aPrefillFromProject();$('aSaveReports').disabled=!['admin','executive_leadership'].includes(data.role);$('aSave').disabled=!['admin','executive_leadership'].includes(data.role)}
+async function session(){const {data:{user}}=await db.auth.getUser();if(!user){show('login',true);show('app',false);return}const {data,error}=await db.from('bov_hub_staff').select('role,active').eq('user_id',user.id).maybeSingle();if(error||!data?.active){show('login',false);show('app',false);show('setup',true);$('notice').textContent='This account is not authorised for the Knowledge Hub.';return}show('setup',false);show('login',false);show('app',true);$('who').textContent=user.email+' · '+data.role;phase6Role=data.role;try{uaeOK=(await db.rpc('bov_uae_access')).data===true}catch(e){uaeOK=false}for(const b of document.querySelectorAll('#hubNav button'))if(hubSections.find(x=>x.key===b.dataset.section)?.private)b.hidden=!uaeOK;if(location.hash.startsWith('#hub-'))hubNavigate(location.hash.slice(5),false);$('p6save').disabled=!['admin','executive_leadership'].includes(data.role);await load();await phase6Load();await aLoadOpportunities();await docLoad();await aLoadProjects();aPrefillFromProject();$('aSaveReports').disabled=!['admin','executive_leadership'].includes(data.role);$('aSave').disabled=!['admin','executive_leadership'].includes(data.role)}
 Object.entries(categories).forEach(([key,value])=>{let b=el('button',value,'tile');b.onclick=()=>{$('category').value=key;render();$('results').scrollIntoView({behavior:'smooth'})};$('categories').append(b);const o=el('option',value);o.value=key;$('category').append(o)});names.forEach((n,i)=>{let o=el('option','SDG '+(i+1)+' · '+n);o.value=i+1;$('sdg').append(o)});['search','category','sdg'].forEach(id=>$(id).addEventListener(id==='search'?'click':'change',render));$('query').addEventListener('input',render);
 
 

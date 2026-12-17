@@ -128,7 +128,7 @@ async function staffUser(url: string, anon: string, req: Request) {
   const uc = createClient(url, anon, { global: { headers: { Authorization: "Bearer " + token } }, auth: { persistSession: false, autoRefreshToken: false } });
   const { data: u } = await uc.auth.getUser(token);
   if (!u?.user) return null;
-  const { data: ok } = await uc.rpc("bov_hub_access");
+  const { data: ok } = await uc.rpc("bov_uae_access");
   return ok === true ? u.user : null;
 }
 
